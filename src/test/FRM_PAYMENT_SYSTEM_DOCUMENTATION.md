@@ -350,6 +350,7 @@ Conceptually:
 
 ```json
 {
+  "idempotencyKey": "b068b162-42d6-4b80-8626-fc705276a795",
   "amount": 1000,
   "pin": "1234",
   "latitude": 28.6139,
@@ -358,6 +359,26 @@ Conceptually:
 ```
 
 The exact PIN value is never persisted as plaintext.
+
+The UUID is mandatory for every new payment. Reuse the same UUID, amount and
+coordinates when retrying an uncertain response; this returns the stored
+decision without recording a second payment. A different payload with an
+already-used key returns HTTP 409. Recorded declines require a new key for a
+new attempt. The backend requires valid, finite coordinates and enforces the
+database monetary precision.
+
+Scores from the separate Python fraud-analysis service are validated for
+completeness, finite ranges and consistency; unavailable or invalid scores
+return HTTP 503 without recording a payment. Security challenges expire
+2 minutes after payment creation. The payment is cancelled when the deadline
+is reached. To preserve the existing database status schema, cancellations
+are persisted as FAILED with a separate challenge expiry flag and displayed
+as Cancelled (expired). A live countdown uses the server's time remaining,
+while scheduled cleanup and the payment status endpoint enforce cancellation.
+Even a correct answer finishing at or after the deadline cannot approve it.
+
+The schema changes are in `database/workflow-hardening.sql`; see
+`database/README.md` for migration order and retry behavior.
 
 Location is provided by the client and represented internally by:
 
@@ -1473,7 +1494,16 @@ Neon provides the production PostgreSQL database.
 
 # 42. Local Development
 
-Run the backend with Maven:
+Before starting the updated application, apply the migrations documented in
+`database/README.md`. If the earlier performance/scalability migrations
+are already present, apply the new migration:
+
+```bash
+psql -h localhost -U postgres -d frm_db -v ON_ERROR_STOP=1 -f database/workflow-hardening.sql
+```
+
+Run the backend with Maven (with the Python analyzer running and
+`PYTHON_ANALYSIS_URL` set to its base URL):
 
 ```bash
 ./mvnw spring-boot:run
@@ -1619,7 +1649,7 @@ Potential future improvements include:
 - Audit logging for security events.
 - MFA/2FA.
 - Notification/alert infrastructure.
-- Idempotency keys for payment requests.
+- Device-attested location and cross-device retry reconciliation.
 - Distributed locking for concurrent payment requests.
 - Production-grade observability and metrics.
 

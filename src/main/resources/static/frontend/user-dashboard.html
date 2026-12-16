@@ -157,6 +157,7 @@
                     id="amount"
                     type="number"
                     min="0.01"
+                    max="9999999999999.99"
                     step="0.01"
                     placeholder="1,000"
                     required
@@ -189,6 +190,8 @@
 
             </div>
 
+
+            <p id="paymentRetryNotice" class="form-hint hidden" role="status"></p>
 
             <!-- PAYMENT BUTTON -->
 
@@ -239,6 +242,7 @@
 
       <section
         id="paymentResult"
+        aria-live="polite"
         class="panel result-panel hidden"
       ></section>
 
@@ -247,48 +251,29 @@
            SECURITY CHALLENGE
       ========================== -->
 
-      <div
-        id="securityChallenge"
-        class="hidden"
-        style="position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:20px;z-index:1000;"
-      >
-        <div
-          class="panel"
-          style="width:100%;max-width:520px;position:relative;"
-        >
-          <div class="panel-header">
-            <div>
-              <span class="eyebrow">ADDITIONAL SECURITY</span>
-              <h2>Additional Security Verification</h2>
-            </div>
-          </div>
-
-          <p id="securityQuestion" class="muted" style="margin:0 0 18px;"></p>
-
+      <dialog id="securityChallenge" class="challenge-dialog" aria-labelledby="challengeTitle">
+        <form id="securityChallengeForm">
+          <span class="eyebrow">Payment verification</span>
+          <h2 id="challengeTitle">Additional Security Verification</h2>
+          <p id="challengePayment" class="muted"></p>
+          <p id="securityQuestion"></p>
+          <p id="challengeExpiry" class="form-hint"></p>
           <div class="field">
             <label for="securityAnswer">Answer</label>
-            <input
-              id="securityAnswer"
-              type="text"
-              autocomplete="off"
-              placeholder="Enter your answer"
-            >
+            <input id="securityAnswer" type="password" autocomplete="off" required autofocus
+                   aria-describedby="securityQuestion challengeExpiry securityChallengeMessage">
           </div>
-
-          <div id="securityChallengeMessage" class="hidden" style="margin-top:12px;"></div>
-
-          <div style="display:flex;gap:10px;margin-top:20px;justify-content:flex-end;">
-            <button class="btn btn-secondary" id="securityCancelButton" type="button">
-              Cancel
-            </button>
-            <button class="btn btn-primary" id="securityVerifyButton" type="button">
+          <p class="form-hint">An incorrect answer will decline this payment. You have 2 minutes from payment creation; an expired challenge cancels the payment.</p>
+          <div id="securityChallengeMessage" role="alert" class="alert alert-error hidden"></div>
+          <div class="challenge-actions">
+            <button class="btn btn-secondary" id="securityCancelButton" type="button">Verify later</button>
+            <button class="btn btn-primary" id="securityVerifyButton" type="submit">
               <span class="button-text">Verify</span>
               <span class="spinner hidden"></span>
             </button>
           </div>
-        </div>
-      </div>
-
+        </form>
+      </dialog>
 
       <!-- =========================
            TRANSACTION HISTORY
@@ -388,6 +373,12 @@
         >
           No transactions found.
         </div>
+
+        <nav class="pagination hidden" id="historyPagination" aria-label="Transaction history pages">
+          <button class="btn btn-secondary" id="historyPreviousPage" type="button">Previous</button>
+          <span id="historyPageNumber" aria-live="polite"></span>
+          <button class="btn btn-secondary" id="historyNextPage" type="button">Next</button>
+        </nav>
 
       </section>
 

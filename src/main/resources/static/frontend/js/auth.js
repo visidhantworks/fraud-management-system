@@ -31,6 +31,7 @@ async function logout() {
 
   } catch (error) {
 
+    if (error.status === 401) return;
     console.error("Logout failed:", error);
 
     alert(error.message || "Logout failed.");
@@ -69,7 +70,13 @@ function setupMobileMenu() {
 document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("loginForm");
   if (form) {
-    // Login page should not retain an authenticated session when explicitly visited.
+    const notice = sessionStorage.getItem("frm_login_notice");
+    if (notice) {
+      sessionStorage.removeItem("frm_login_notice");
+      const errorBox = document.getElementById("loginError");
+      errorBox.textContent = notice;
+      errorBox.classList.remove("hidden");
+    }
     const existingUser = getCurrentUser();
     if (getToken() && existingUser) {
       location.href = existingUser.role === "ADMIN" ? "admin-dashboard.html" : "user-dashboard.html";

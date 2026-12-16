@@ -35,17 +35,10 @@ function clearAuthStorage() {
 }
 
 
-function redirectToLogin() {
-
+function redirectToLogin(message) {
   clearAuthStorage();
-
-  if (
-    !location.pathname.endsWith(
-      "login.html"
-    )
-  ) {
-    location.href = "login.html";
-  }
+  if (message) sessionStorage.setItem("frm_login_notice", message);
+  if (!location.pathname.endsWith("login.html")) location.replace("login.html");
 }
 
 
@@ -56,7 +49,6 @@ async function apiFetch(
 
   const {
     authenticated = true,
-    logoutOn401 = true,
     headers: customHeaders = {},
     ...fetchOptions
   } = options;
@@ -85,9 +77,8 @@ async function apiFetch(
   /*
    * Existing JWT authentication.
    */
+  const token = authenticated ? getToken() : null;
   if (authenticated) {
-
-    const token = getToken();
 
 
     if (!token) {
@@ -124,9 +115,11 @@ async function apiFetch(
 
   } catch (error) {
 
+    if (error.name === "AbortError") throw error;
+
     throw new ApiError(
       0,
-      "Unable to reach the backend. Make sure Spring Boot is running on localhost:8080."
+      "Unable to reach the server. Check your connection and try again."
     );
   }
 
@@ -161,107 +154,16 @@ async function apiFetch(
    * Handle HTTP errors.
    */
   if (!response.ok) {
+    const message = data?.message || data?.error || data?.detail || friendlyHttpMessage(response.status);
+    const sessionEnded = response.status === 401 && data?.code !== "INVALID_PIN";
+    const blocked = response.status === 403 && data?.code === "PAYMENT_BLOCKED";
 
-
-    if (response.status === 401) {
-
-      const serverMessage =
-        data &&
-        typeof data === "object"
-          ? (
-              data.message ||
-              data.error ||
-              data.detail
-            )
-          : null;
-
-
-      const sessionError =
-        data?.code ===
-          "SESSION_EXPIRED" ||
-        data?.code ===
-          "SESSION_INVALID";
-
-
-      if (
-        sessionError &&
-        logoutOn401
-      ) {
-        redirectToLogin();
-      }
-
-
-      const message =
-        sessionError
-          ? (
-              serverMessage ||
-              "Your session has expired. Please sign in again."
-            )
-          : (
-              serverMessage ||
-              "Invalid PIN."
-            );
-
-
-      throw new ApiError(
-        401,
-        message,
-        data
-      );
+    // A delayed response from an old request must not clear a newer login.
+    if (authenticated && token === getToken() && (sessionEnded || blocked)) {
+      redirectToLogin(message);
     }
-
-
-    if (response.status === 403) {
-
-      const serverMessage =
-        data &&
-        typeof data === "object"
-          ? (
-              data.message ||
-              data.error ||
-              data.detail
-            )
-          : null;
-
-
-      if (
-        data?.code ===
-        "PAYMENT_BLOCKED"
-      ) {
-        redirectToLogin();
-      }
-
-
-      throw new ApiError(
-        403,
-        serverMessage ||
-          friendlyHttpMessage(403),
-        data
-      );
-    }
-
-
-    const serverMessage =
-      data &&
-      typeof data === "object"
-        ? (
-            data.message ||
-            data.error ||
-            data.detail
-          )
-        : null;
-
-
-    throw new ApiError(
-      response.status,
-      serverMessage ||
-        friendlyHttpMessage(
-          response.status
-        ),
-      data
-    );
+    throw new ApiError(response.status, message, data);
   }
-
 
   return data;
 }
@@ -293,6 +195,43 @@ function friendlyHttpMessage(
   }
 }
 
+
+// Store only the unconfirmed attempt's opaque key and non-secret payment fields.
+// The same tab can safely retry after an uncertain response, even after reloading.
+function pendingPayment(userId) {
+  try {
+    const stored = sessionStorage.getItem(`frm_payment_attempt_${userId}`);
+    if (!stored) return null;
+    const value = JSON.parse(stored);
+    return value.idempotencyKey && Number.isFinite(value.amount)
+      && Number.isFinite(value.latitude) && Number.isFinite(value.longitude) ? value : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function preparePaymentAttempt(userId, amount, latitude, longitude, confirmNew) {
+  const pending = pendingPayment(userId);
+  // Reuse the originally submitted coordinates (the browser's location may have drifted).
+  if (pending && pending.amount === amount) return pending;
+  if (pending && !confirmNew()) return null;
+  const attempt = {idempotencyKey: crypto.randomUUID(), amount, latitude, longitude};
+  sessionStorage.setItem(`frm_payment_attempt_${userId}`, JSON.stringify(attempt));
+  return attempt;
+}
+
+function clearPaymentAttempt(userId, idempotencyKey) {
+  if (pendingPayment(userId)?.idempotencyKey === idempotencyKey) {
+    sessionStorage.removeItem(`frm_payment_attempt_${userId}`);
+  }
+}
+
+function isConfirmedPaymentError(error) {
+  // A generic block or expired session may have happened after an earlier response
+  // was lost. Only discard the key when the actual payment decision is confirmed.
+  return error.data?.code === "INVALID_PIN" || error.data?.code === "IDEMPOTENCY_CONFLICT"
+    || (error.data?.code === "PAYMENT_BLOCKED" && Boolean(error.data.transactionId));
+}
 
 /* =========================================================
    API
@@ -333,7 +272,6 @@ const API = {
       "/api/transactions",
       {
         method: "POST",
-        logoutOn401: false,
         body: JSON.stringify(
           payload
         )
@@ -351,13 +289,15 @@ const API = {
       "/api/transactions/security-challenge",
       {
         method: "POST",
-        logoutOn401: false,
         body: JSON.stringify(
           payload
         )
       }
     ),
 
+
+  getPaymentStatus: (transactionId) =>
+    apiFetch("/api/transactions/" + encodeURIComponent(transactionId) + "/status"),
 
   getAdminTransactions: () =>
     apiFetch(
@@ -367,6 +307,12 @@ const API = {
       }
     ),
 
+
+  getAdminTransactionPage: (params, signal) =>
+    apiFetch("/api/admin/transactions/page?" + new URLSearchParams(params), { signal }),
+
+  getMyTransactionPage: (page, signal, cursor = "") =>
+    apiFetch("/api/transactions/my/page?" + new URLSearchParams({ page, cursor }), { signal }),
 
   getMyTransactions: () =>
     apiFetch(

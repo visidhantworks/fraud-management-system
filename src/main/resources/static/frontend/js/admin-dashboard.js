@@ -1,11 +1,11 @@
-let allTransactions = [];
-
-let currentRiskSort = "NONE";
-
-let currentDateSort = "DESC";
-
+let pageTransactions = [];
+let currentPage = 0;
+let adminCursors = [""];
+let summaryPending = true;
+let riskPolicy;
+let activeRequest = null;
+let searchTimer;
 let selectedBehaviorTransaction = null;
-
 
 document.addEventListener("DOMContentLoaded", async () => {
 
@@ -42,42 +42,21 @@ function setAdminIdentity(user) {
 
 function bindControls() {
 
-  document
-    .getElementById("searchInput")
-    .addEventListener("input", renderFiltered);
+  document.getElementById("searchInput").addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => loadTransactions(), 250);
+  });
 
+  ["statusFilter", "riskSort", "dateSort"].forEach(id => {
+    document.getElementById(id).addEventListener("change", () => loadTransactions());
+  });
 
-  document
-    .getElementById("statusFilter")
-    .addEventListener("change", renderFiltered);
-
-
-  document
-    .getElementById("riskSort")
-    .addEventListener("change", e => {
-
-      currentRiskSort = e.target.value;
-
-      renderFiltered();
-
-    });
-
-
-  document
-    .getElementById("dateSort")
-    .addEventListener("change", e => {
-
-      currentDateSort = e.target.value;
-
-      renderFiltered();
-
-    });
-
-
-  document
-    .getElementById("refreshTransactions")
-    .addEventListener("click", loadTransactions);
-
+  document.getElementById("refreshTransactions").addEventListener("click", () => {
+    summaryPending = true;
+    loadTransactions();
+  });
+  document.getElementById("adminPreviousPage").addEventListener("click", () => loadTransactions(currentPage - 1));
+  document.getElementById("adminNextPage").addEventListener("click", () => loadTransactions(currentPage + 1));
 
   /*
    * Behavior modal controls
@@ -124,211 +103,69 @@ function bindControls() {
 }
 
 
-async function loadTransactions() {
+async function loadTransactions(page = 0) {
+  if (page === 0) adminCursors = [""];
+  if (page < 0 || adminCursors[page] === undefined) return;
+  const cursor = adminCursors[page];
+  clearTimeout(searchTimer);
+  activeRequest?.abort();
+  const request = new AbortController();
+  activeRequest = request;
 
   setLoading(true);
-
   hideAdminAlert();
+  document.getElementById("adminPagination").classList.add("hidden");
+
+  const params = {
+    page, cursor,
+    query: document.getElementById("searchInput").value.trim(),
+    riskSort: document.getElementById("riskSort").value,
+    dateSort: document.getElementById("dateSort").value,
+    includeSummary: summaryPending
+  };
+  const status = document.getElementById("statusFilter").value;
+  if (status !== "ALL") params.status = status;
 
   try {
+    const response = await API.getAdminTransactionPage(params, request.signal);
+    if (request !== activeRequest) return;
 
-    const response = await API.getAdminTransactions();
-
-    allTransactions =
-      Array.isArray(response)
-        ? response
-        : (response?.transactions || []);
-
-    updateStats(allTransactions);
-
-    renderFiltered();
-
+    pageTransactions = response.transactions;
+    currentPage = page;
+    adminCursors = adminCursors.slice(0, page + 1);
+    if (response.hasNext && response.nextCursor) adminCursors[page + 1] = response.nextCursor;
+    if (response.summary) {
+      updateStats(response.summary);
+      summaryPending = false;
+    }
+    renderTable(pageTransactions);
+    document.getElementById("adminPreviousPage").disabled = currentPage === 0;
+    document.getElementById("adminNextPage").disabled = !response.nextCursor;
+    document.getElementById("adminPageNumber").textContent = `Page ${currentPage + 1}`;
+    document.getElementById("adminPagination").classList.toggle("hidden", !currentPage && !response.hasNext);
   } catch (error) {
+    if (request !== activeRequest) return;
 
-    allTransactions = [];
-
-    updateStats([]);
-
-    showAdminAlert(
-      error.message || "Could not load transactions.",
-      "error"
-    );
-
-    renderFiltered();
-
+    pageTransactions = [];
+    showAdminAlert(error.message || "Could not load transactions.", "error");
   } finally {
-
-    setLoading(false);
-
+    if (request === activeRequest) setLoading(false);
   }
-
 }
 
-
-function updateStats(list) {
-
-  const status = tx =>
-    String(
-      tx.status ||
-      tx.decision ||
-      ""
-    ).toUpperCase();
-
-
-  document.getElementById("totalCount").textContent =
-    list.length;
-
-
-  document.getElementById("successCount").textContent =
-    list.filter(
-      tx => status(tx) === "SUCCESS"
-    ).length;
-
-
-  document.getElementById("failedCount").textContent =
-    list.filter(
-      tx => status(tx) === "FAILED"
-    ).length;
-
-
-  document.getElementById("blockedCount").textContent =
-    list.filter(
-      tx => status(tx) === "BLOCKED"
-    ).length;
-
-
-  /*
-   * Display metric only.
-   * Does not modify backend decision logic.
-   */
-
-  document.getElementById("highRiskCount").textContent =
-    list.filter(
-      tx => Number(tx.riskScore) >= 75
-    ).length;
-
+function updateStats(summary) {
+  riskPolicy = summary;
+  const {challengeThreshold, blockThreshold} = summary;
+  document.getElementById("highRiskLabel").textContent = `Combined risk ≥ ${challengeThreshold}`;
+  document.getElementById("riskPolicy").textContent =
+    `With a valid PIN, combined risk from ${challengeThreshold} to below ${blockThreshold} requires verification. ` +
+    `Scores of ${blockThreshold} or more block payment. A dash means no combined score was recorded.`;
+  document.getElementById("totalCount").textContent = summary.total;
+  document.getElementById("successCount").textContent = summary.successful;
+  document.getElementById("failedCount").textContent = summary.failed;
+  document.getElementById("blockedCount").textContent = summary.blocked;
+  document.getElementById("highRiskCount").textContent = summary.highRisk;
 }
-
-
-function renderFiltered() {
-
-  const query =
-    document
-      .getElementById("searchInput")
-      .value
-      .trim()
-      .toLowerCase();
-
-
-  const statusFilter =
-    document.getElementById("statusFilter").value;
-
-
-  let list = allTransactions.filter(tx => {
-
-    const status =
-      String(
-        tx.status ||
-        tx.decision ||
-        ""
-      ).toUpperCase();
-
-
-    const searchable = [
-
-      tx.transactionId,
-      tx.id,
-
-      tx.userId,
-      tx.userName,
-      tx.userEmail,
-
-      tx.amount,
-
-      tx.latitude,
-      tx.longitude,
-
-      tx.riskScore,
-
-      tx.triggeredRules,
-
-      tx.status,
-
-      tx.createdAt,
-
-      tx.transactionTime,
-
-      tx.timestamp,
-
-      getBehaviorCategory(tx)
-
-    ]
-      .join(" ")
-      .toLowerCase();
-
-
-    return (
-
-      (!query || searchable.includes(query)) &&
-
-      (
-        statusFilter === "ALL" ||
-        status === statusFilter
-      )
-
-    );
-
-  });
-
-
-  if (currentRiskSort !== "NONE") {
-
-    list.sort((a, b) => {
-
-      const diff =
-        Number(a.riskScore || 0) -
-        Number(b.riskScore || 0);
-
-
-      return currentRiskSort === "ASC"
-        ? diff
-        : -diff;
-
-    });
-
-  } else {
-
-    list.sort((a, b) => {
-
-      const da =
-        new Date(
-          a.createdAt ||
-          a.transactionTime ||
-          a.timestamp
-        ).getTime() || 0;
-
-
-      const db =
-        new Date(
-          b.createdAt ||
-          b.transactionTime ||
-          b.timestamp
-        ).getTime() || 0;
-
-
-      return currentDateSort === "ASC"
-        ? da - db
-        : db - da;
-
-    });
-
-  }
-
-
-  renderTable(list);
-
-}
-
 
 function renderTable(list) {
 
@@ -367,8 +204,10 @@ function renderTable(list) {
       ).toUpperCase();
 
 
-    const risk =
-      Number(tx.riskScore);
+    const risk = tx.combinedRisk;
+    const riskClass = risk == null ? "muted"
+      : risk >= riskPolicy.blockThreshold ? "risk-high"
+      : risk >= riskPolicy.challengeThreshold ? "risk-med" : "risk-low";
 
 
     const transactionId =
@@ -429,21 +268,12 @@ function renderTable(list) {
 
 
       <td>
-        <span
-          class="risk-score ${
-            risk >= 100
-              ? "risk-high"
-              : risk >= 75
-                ? "risk-med"
-                : "risk-low"
-          }"
-        >
-          ${escapeHtml(
-            tx.riskScore ?? "—"
-          )}
+        <span class="risk-score ${riskClass}">
+          ${risk == null ? "—" : Number(risk).toFixed(2)}
         </span>
       </td>
 
+      <td>${escapeHtml(tx.riskScore ?? "—")}</td>
 
       <td>
         <div class="rules">
@@ -463,7 +293,7 @@ function renderTable(list) {
         <span
           class="status-badge status-${status.toLowerCase()}"
         >
-          ${escapeHtml(status)}
+          ${tx.challengeExpired ? "Cancelled (expired)" : status === "SECURITY_CHALLENGE_REQUIRED" ? "Verification required" : escapeHtml(status)}
         </span>
       </td>
 
@@ -527,37 +357,6 @@ function renderBehaviorButton(tx) {
   const label =
     formatBehaviorCategory(category);
 
-
-  /*
-   * Store the transaction in memory instead
-   * of putting the whole object into HTML.
-   */
-
-  const button =
-    document.createElement("button");
-
-
-  button.type = "button";
-
-  button.className =
-    `behavior-button ${cssClass}`;
-
-
-  button.textContent = label;
-
-
-  button.addEventListener(
-    "click",
-    () => openBehaviorModal(tx)
-  );
-
-
-  /*
-   * Return DOM node through wrapper.
-   * renderTable inserts HTML first, so this
-   * function is converted to an HTML marker
-   * and replaced after the row is inserted.
-   */
 
   return `
     <button
@@ -1247,7 +1046,7 @@ document.addEventListener("click", event => {
 
 
   const transaction =
-    allTransactions.find(
+    pageTransactions.find(
       tx =>
         String(
           tx.transactionId ??

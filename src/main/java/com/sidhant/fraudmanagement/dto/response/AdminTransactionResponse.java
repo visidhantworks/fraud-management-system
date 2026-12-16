@@ -26,6 +26,10 @@ public class AdminTransactionResponse {
     private String triggeredRules;
 
     private TransactionStatus status;
+    private boolean challengeExpired;
+
+    public boolean isChallengeExpired() { return challengeExpired; }
+    public void setChallengeExpired(boolean challengeExpired) { this.challengeExpired = challengeExpired; }
 
     private LocalDateTime createdAt;
 

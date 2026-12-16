@@ -4,6 +4,7 @@ import com.sidhant.fraudmanagement.enums.TransactionStatus;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.Instant;
 
 public class TransactionResponse {
 
@@ -16,6 +17,16 @@ public class TransactionResponse {
     private LocalDateTime createdAt;
     private String securityQuestion;
     private String message;
+    private Instant challengeExpiresAt;
+    private Long challengeRemainingMillis;
+    private boolean challengeExpired;
+
+    public Long getChallengeRemainingMillis() { return challengeRemainingMillis; }
+    public void setChallengeRemainingMillis(Long challengeRemainingMillis) { this.challengeRemainingMillis = challengeRemainingMillis; }
+    public Instant getChallengeExpiresAt() { return challengeExpiresAt; }
+    public void setChallengeExpiresAt(Instant challengeExpiresAt) { this.challengeExpiresAt = challengeExpiresAt; }
+    public boolean isChallengeExpired() { return challengeExpired; }
+    public void setChallengeExpired(boolean challengeExpired) { this.challengeExpired = challengeExpired; }
 
     public TransactionResponse(String transactionId,
                                Long userId,

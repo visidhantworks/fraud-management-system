@@ -288,25 +288,25 @@
         <div class="stat-card success-card">
           <span class="stat-label">Successful</span>
           <strong id="successCount">—</strong>
-          <span class="stat-meta">Risk score &lt; 75</span>
+          <span class="stat-meta">Approved payments</span>
         </div>
 
         <div class="stat-card failed-card">
           <span class="stat-label">Failed</span>
           <strong id="failedCount">—</strong>
-          <span class="stat-meta">Risk score 75–99</span>
+          <span class="stat-meta">Unsuccessful payments</span>
         </div>
 
         <div class="stat-card blocked-card">
           <span class="stat-label">Blocked</span>
           <strong id="blockedCount">—</strong>
-          <span class="stat-meta">Risk score ≥ 100</span>
+          <span class="stat-meta">Blocked by security checks</span>
         </div>
 
         <div class="stat-card risk-card">
           <span class="stat-label">High Risk</span>
           <strong id="highRiskCount">—</strong>
-          <span class="stat-meta">Risk score ≥ 75</span>
+          <span class="stat-meta" id="highRiskLabel">Combined risk</span>
         </div>
       </section>
 
@@ -317,6 +317,7 @@
           <div>
             <span class="eyebrow">LIVE DATA</span>
             <h2>Transaction Monitoring</h2>
+            <p id="riskPolicy" class="form-hint"></p>
           </div>
 
           <button class="btn btn-secondary" id="refreshTransactions">
@@ -332,6 +333,7 @@
             <input
               id="searchInput"
               type="search"
+              maxlength="200"
               placeholder="Search ID, user, email, location..."
             >
           </div>
@@ -341,12 +343,13 @@
             <option value="SUCCESS">Success</option>
             <option value="FAILED">Failed</option>
             <option value="BLOCKED">Blocked</option>
+            <option value="SECURITY_CHALLENGE_REQUIRED">Security challenge required</option>
           </select>
 
           <select id="riskSort">
-            <option value="NONE">Risk: default</option>
-            <option value="DESC">Risk: high → low</option>
-            <option value="ASC">Risk: low → high</option>
+            <option value="NONE">Combined risk</option>
+            <option value="DESC">Combined risk ↓</option>
+            <option value="ASC">Combined risk ↑</option>
           </select>
 
           <select id="dateSort">
@@ -380,7 +383,8 @@
                 <th>Email</th>
                 <th>Amount</th>
                 <th>Location</th>
-                <th>Risk Score</th>
+                <th>Combined Risk</th>
+                <th>Rule Score</th>
                 <th>Triggered Rules</th>
 
                 <!-- NEW -->
@@ -396,6 +400,12 @@
           </table>
 
         </div>
+
+        <nav class="pagination hidden" id="adminPagination" aria-label="Transaction pages">
+          <button class="btn btn-secondary" id="adminPreviousPage" type="button">Previous</button>
+          <span id="adminPageNumber" aria-live="polite"></span>
+          <button class="btn btn-secondary" id="adminNextPage" type="button">Next</button>
+        </nav>
 
       </section>
 

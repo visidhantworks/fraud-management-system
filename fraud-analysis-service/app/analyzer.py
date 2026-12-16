@@ -33,6 +33,7 @@ def calculate_distance_km(latitude1: float,longitude1: float,latitude2: float,lo
         * sin(delta_lon / 2) ** 2
     )
 
+    a = max(0.0, min(1.0, a))
     c = 2 * atan2(sqrt(a), sqrt(1 - a))
 
     return earth_radius_km * c
@@ -50,29 +51,13 @@ def calculate_frequency_behavior_risk(history) -> tuple[int, float]:
         for transaction in history
     )
 
+    window_start = 0
+    window_duration = timedelta(minutes=2)
     max_transactions_in_window = 0
-
-    for i in range(len(timestamps)):
-
-        window_start = timestamps[i]
-
-        window_count = 0
-
-        for j in range(i, len(timestamps)):
-
-            time_difference = (
-                timestamps[j] - window_start
-            ).total_seconds()
-
-            if time_difference <= 120:
-                window_count += 1
-            else:
-                break
-
-        max_transactions_in_window = max(
-            max_transactions_in_window,
-            window_count
-        )
+    for window_end, timestamp in enumerate(timestamps):
+        while timestamp - timestamps[window_start] > window_duration:
+            window_start += 1
+        max_transactions_in_window = max(max_transactions_in_window, window_end - window_start + 1)
 
     if max_transactions_in_window <= 2:
         risk = 0
@@ -206,23 +191,8 @@ def get_behavior_category(behavioral_risk: float) -> str:
     else:
         return "HIGHLY_ABNORMAL"
 def analyze_transactions(request: FraudAnalysisRequest) -> FraudAnalysisResponse:
-    print("===== PYTHON REQUEST RECEIVED =====")
-    print("User ID:", request.user_id)
-    print("History Size:", len(request.transaction_history))
-
-    if request.transaction_history:
-        print("First Transaction:", request.transaction_history[0])
-
     history = request.transaction_history
     current = request.current_transaction
-    print("===== PYTHON ANALYSIS DEBUG =====")
-    print("History Size:", len(history))
-
-    amounts = [transaction.amount for transaction in history]
-
-    print("Amounts:", amounts)
-    print("Average:", mean(amounts) if amounts else 0)
-
 
     if not history:
         return FraudAnalysisResponse(
@@ -252,7 +222,7 @@ def analyze_transactions(request: FraudAnalysisRequest) -> FraudAnalysisResponse
     successful_transactions = sum(
         1
         for transaction in history
-        if transaction.status.upper() in {"SUCCESS" , "BLOCKED"}
+        if transaction.status.upper() == "SUCCESS"
     )
 
     failed_transactions = sum(
@@ -277,89 +247,27 @@ def analyze_transactions(request: FraudAnalysisRequest) -> FraudAnalysisResponse
 
     amount_behavior_risk = calculate_amount_behavior_risk(amount_deviation_percentage)
 
-    print("Amount Behavior Risk:", amount_behavior_risk)
-
     failure_behavior_risk = calculate_failure_behavior_risk(failed_transaction_ratio)
-
-    print("Failure Behavior Risk:", failure_behavior_risk)
-
-    max_frequency_burst, frequency_behavior_risk = (calculate_frequency_behavior_risk(history))
-
-    print(
-        "Maximum Transactions In 2 Minutes:",
-        max_frequency_burst
+    _, frequency_behavior_risk = calculate_frequency_behavior_risk(history)
+    _, location_behavior_risk = calculate_location_behavior_risk(current, history)
+    behavioral_risk = calculate_behavioral_risk(
+        amount_behavior_risk, failure_behavior_risk, frequency_behavior_risk, location_behavior_risk
     )
-
-    print(
-        "Frequency Behavior Risk:",
-        frequency_behavior_risk
-    )
-    nearest_location_distance, location_behavior_risk = (calculate_location_behavior_risk(current,history))
-
-    print( "Nearest Historical Location Distance:",nearest_location_distance,"km")
-
-    print("Location Behavior Risk:",location_behavior_risk)
-    behavioral_risk = calculate_behavioral_risk(amount_behavior_risk,failure_behavior_risk,frequency_behavior_risk,location_behavior_risk)
-
-    print("===== PYTHON BEHAVIORAL RISK =====")
-
-    print("Behavioral Risk:",behavioral_risk)
     behavior_category = get_behavior_category(behavioral_risk)
 
-    print(
-        "Behavior Category:",
-        behavior_category
-    )
-
-    print("===== PYTHON FINAL VALUES =====")
-    print("Average:", average_amount)
-    print("Maximum:", maximum_amount)
-    print("Minimum:", minimum_amount)
-    print("Transaction Count:", transaction_count)
-    print("Successful:", successful_transactions)
-    print("Failed:", failed_transactions)
-    print("Failed Ratio:", failed_transaction_ratio)
-    print("Deviation:", amount_deviation_percentage)
     return FraudAnalysisResponse(
-    average_amount=round(average_amount, 2),
-    maximum_amount=round(maximum_amount, 2),
-    minimum_amount=round(minimum_amount, 2),
-    transaction_count=transaction_count,
-    successful_transactions=successful_transactions,
-    failed_transactions=failed_transactions,
-    failed_transaction_ratio=round(
-        failed_transaction_ratio,
-        2
-    ),
-    amount_deviation_percentage=round(
-        amount_deviation_percentage,
-        2
-    ),
-
-    amount_behavior_risk=round(
-        amount_behavior_risk,
-        2
-    ),
-
-    failure_behavior_risk=round(
-        failure_behavior_risk,
-        2
-    ),
-
-    frequency_behavior_risk=round(
-        frequency_behavior_risk,
-        2
-    ),
-
-    location_behavior_risk=round(
-        location_behavior_risk,
-        2
-    ),
-
-    behavioral_risk=round(
-        behavioral_risk,
-        2
-    ),
-
-    behavior_category=behavior_category
-)
+        average_amount=round(average_amount, 2),
+        maximum_amount=round(maximum_amount, 2),
+        minimum_amount=round(minimum_amount, 2),
+        transaction_count=transaction_count,
+        successful_transactions=successful_transactions,
+        failed_transactions=failed_transactions,
+        failed_transaction_ratio=round(failed_transaction_ratio, 2),
+        amount_deviation_percentage=round(amount_deviation_percentage, 2),
+        amount_behavior_risk=round(amount_behavior_risk, 2),
+        failure_behavior_risk=round(failure_behavior_risk, 2),
+        frequency_behavior_risk=round(frequency_behavior_risk, 2),
+        location_behavior_risk=round(location_behavior_risk, 2),
+        behavioral_risk=round(behavioral_risk, 2),
+        behavior_category=behavior_category
+    )

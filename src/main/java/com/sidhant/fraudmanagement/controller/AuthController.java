@@ -2,8 +2,9 @@ package com.sidhant.fraudmanagement.controller;
 
 import com.sidhant.fraudmanagement.dto.request.LoginRequest;
 import com.sidhant.fraudmanagement.dto.response.LoginResponse;
+import com.sidhant.fraudmanagement.security.AuthenticatedUser;
 import com.sidhant.fraudmanagement.service.AuthService;
-import org.springframework.security.core.Authentication;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import jakarta.validation.Valid;
 
 import org.springframework.http.ResponseEntity;
@@ -27,9 +28,9 @@ public class AuthController {
         return ResponseEntity.ok(response);
     }
     @PostMapping("/logout")
-    public ResponseEntity<String> logout(Authentication authentication) {
+    public ResponseEntity<String> logout(@AuthenticationPrincipal AuthenticatedUser user) {
 
-        authService.logout(authentication.getName());
+        authService.logout(user.id(), user.sessionId());
 
         return ResponseEntity.ok("Logout successful");
     }

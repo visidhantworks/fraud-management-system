@@ -4,6 +4,7 @@ import jakarta.persistence.*;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.UUID;
 import com.sidhant.fraudmanagement.enums.TransactionStatus;
 @Entity
 @Table(name = "transactions")
@@ -15,6 +16,12 @@ public class Transaction {
 
     @Column(name = "transaction_id", nullable = false, unique = true, length = 50)
     private String transactionId;
+
+    @Column(name = "idempotency_key")
+    private UUID idempotencyKey;
+
+    @Column(name = "challenge_expired", nullable = false)
+    private boolean challengeExpired;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id", nullable = false)
@@ -42,6 +49,11 @@ public class Transaction {
     public String getTransactionId() {
         return transactionId;
     }
+
+    public UUID getIdempotencyKey() { return idempotencyKey; }
+    public void setIdempotencyKey(UUID idempotencyKey) { this.idempotencyKey = idempotencyKey; }
+    public boolean isChallengeExpired() { return challengeExpired; }
+    public void setChallengeExpired(boolean challengeExpired) { this.challengeExpired = challengeExpired; }
 
     public User getUser() {
         return user;
