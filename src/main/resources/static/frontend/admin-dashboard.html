@@ -53,12 +53,33 @@
       align-items: center;
       justify-content: center;
       padding: 24px;
+      width: 100%;
+      height: 100%;
+      max-width: none;
+      max-height: none;
+      margin: 0;
+      border: 0;
+      background: transparent;
+      color: inherit;
+    }
+
+    .behavior-modal-overlay:not([open]) {
+      display: none;
+    }
+
+    .behavior-modal-overlay::backdrop {
       background: rgba(0, 0, 0, 0.55);
       backdrop-filter: blur(4px);
     }
 
-    .behavior-modal-overlay.hidden {
-      display: none;
+    .visually-hidden {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
     }
 
     .behavior-modal {
@@ -237,7 +258,7 @@
         </div>
       </div>
 
-      <nav>
+      <nav aria-label="Admin navigation">
         <a class="nav-link active" href="admin-dashboard.html">
           ⌁ <span>Fraud Monitoring</span>
         </a>
@@ -252,7 +273,7 @@
           </div>
         </div>
 
-        <button class="nav-link logout-btn" id="logoutButton">
+        <button class="nav-link logout-btn" id="logoutButton" type="button">
           ↪ <span>Logout</span>
         </button>
       </div>
@@ -262,7 +283,7 @@
     <main class="main-content">
 
       <header class="topbar">
-        <button class="icon-btn mobile-menu" id="menuButton">☰</button>
+        <button class="icon-btn mobile-menu" id="menuButton" type="button" aria-label="Toggle navigation">☰</button>
 
         <div>
           <span class="eyebrow">ADMIN CONSOLE</span>
@@ -320,7 +341,7 @@
             <p id="riskPolicy" class="form-hint"></p>
           </div>
 
-          <button class="btn btn-secondary" id="refreshTransactions">
+          <button class="btn btn-secondary" id="refreshTransactions" type="button">
             ↻ Refresh
           </button>
         </div>
@@ -329,7 +350,8 @@
         <div class="filters">
 
           <div class="search-box">
-            <span>⌕</span>
+            <span aria-hidden="true">⌕</span>
+            <label for="searchInput" class="visually-hidden">Search transactions</label>
             <input
               id="searchInput"
               type="search"
@@ -338,6 +360,7 @@
             >
           </div>
 
+          <label for="statusFilter" class="visually-hidden">Filter transactions by status</label>
           <select id="statusFilter">
             <option value="ALL">All statuses</option>
             <option value="SUCCESS">Success</option>
@@ -346,12 +369,14 @@
             <option value="SECURITY_CHALLENGE_REQUIRED">Security challenge required</option>
           </select>
 
+          <label for="riskSort" class="visually-hidden">Sort by combined risk</label>
           <select id="riskSort">
             <option value="NONE">Combined risk</option>
             <option value="DESC">Combined risk ↓</option>
             <option value="ASC">Combined risk ↑</option>
           </select>
 
+          <label for="dateSort" class="visually-hidden">Sort by transaction date</label>
           <select id="dateSort">
             <option value="DESC">Date: newest first</option>
             <option value="ASC">Date: oldest first</option>
@@ -375,23 +400,24 @@
         <div class="table-wrap" id="transactionsTableWrap">
 
           <table>
+            <caption class="visually-hidden">Monitored payment transactions</caption>
 
             <thead>
               <tr>
-                <th>Transaction ID</th>
-                <th>User</th>
-                <th>Email</th>
-                <th>Amount</th>
-                <th>Location</th>
-                <th>Combined Risk</th>
-                <th>Rule Score</th>
-                <th>Triggered Rules</th>
+                <th scope="col">Transaction ID</th>
+                <th scope="col">User</th>
+                <th scope="col">Email</th>
+                <th scope="col">Amount</th>
+                <th scope="col">Location</th>
+                <th scope="col">Combined Risk</th>
+                <th scope="col">Rule Score</th>
+                <th scope="col">Triggered Rules</th>
 
                 <!-- NEW -->
-                <th>Behavior</th>
+                <th scope="col">Behavior</th>
 
-                <th>Status</th>
-                <th>Date/Time</th>
+                <th scope="col">Status</th>
+                <th scope="col">Date/Time</th>
               </tr>
             </thead>
 
@@ -417,11 +443,9 @@
        PYTHON BEHAVIOR ANALYSIS MODAL
        ========================================================= -->
 
-  <div
+  <dialog
     id="behaviorModalOverlay"
-    class="behavior-modal-overlay hidden"
-    role="dialog"
-    aria-modal="true"
+    class="behavior-modal-overlay"
     aria-labelledby="behaviorModalTitle"
   >
 
@@ -635,7 +659,7 @@
 
     </div>
 
-  </div>
+  </dialog>
 
 
   <script src="js/api.js"></script>

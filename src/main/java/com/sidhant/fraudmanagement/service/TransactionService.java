@@ -188,7 +188,10 @@ public class TransactionService {
     }
 
     private static boolean sameCoordinate(Double first, Double second) {
-        return first != null && second != null && first.doubleValue() == second.doubleValue();
+        // Replay fingerprints must match exactly; an epsilon could accept a changed
+        // payment. Normalize signed zero because both represent the same coordinate.
+        return first != null && second != null
+                && Double.compare(first + 0.0, second + 0.0) == 0;
     }
 
     private record HistoryEntry(String id, TransactionStatus status, java.math.BigDecimal amount,

@@ -104,6 +104,20 @@ class WorkflowHardeningTests {
     }
 
     @Test
+    void replayTreatsSignedZeroAsSameCoordinateButRejectsAnyChangedCoordinate() {
+        var fixture = new Fixture();
+        fixture.request.setLongitude(-0.0);
+        var existing = fixture.existing(SUCCESS, fixture.now());
+        fixture.stubReplay(existing);
+        fixture.request.setLongitude(0.0);
+        assertEquals(existing.getTransactionId(), fixture.service.makePayment(USER_ID, fixture.request).getTransactionId());
+        fixture.request.setLongitude(Math.nextUp(0.0));
+        assertThrows(IdempotencyConflictException.class, () -> fixture.service.makePayment(USER_ID, fixture.request));
+        verifyNoInteractions(fixture.analyzer, fixture.risk);
+        verify(fixture.transactions, never()).save(any());
+    }
+
+    @Test
     void sameKeyReplaysExistingDecisionWithoutRescoringOrWriting() {
         var fixture = new Fixture();
         var existing = fixture.existing(SUCCESS, LocalDateTime.now());

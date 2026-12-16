@@ -6,7 +6,7 @@ let riskPolicy;
 let activeRequest = null;
 let searchTimer;
 
-document.addEventListener("DOMContentLoaded", async () => {
+document.addEventListener("DOMContentLoaded", () => {
 
   const user = requireAuth("ADMIN");
 
@@ -16,7 +16,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   bindControls();
 
-  await loadTransactions();
+  requestTransactions();
 
 });
 
@@ -41,19 +41,19 @@ function bindControls() {
 
   document.getElementById("searchInput").addEventListener("input", () => {
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => loadTransactions(), 250);
+    searchTimer = setTimeout(() => requestTransactions(), 250);
   });
 
   ["statusFilter", "riskSort", "dateSort"].forEach(id => {
-    document.getElementById(id).addEventListener("change", () => loadTransactions());
+    document.getElementById(id).addEventListener("change", () => requestTransactions());
   });
 
   document.getElementById("refreshTransactions").addEventListener("click", () => {
     summaryPending = true;
-    loadTransactions();
+    requestTransactions();
   });
-  document.getElementById("adminPreviousPage").addEventListener("click", () => loadTransactions(currentPage - 1));
-  document.getElementById("adminNextPage").addEventListener("click", () => loadTransactions(currentPage + 1));
+  document.getElementById("adminPreviousPage").addEventListener("click", () => requestTransactions(currentPage - 1));
+  document.getElementById("adminNextPage").addEventListener("click", () => requestTransactions(currentPage + 1));
 
   /*
    * Behavior modal controls
@@ -79,21 +79,20 @@ function bindControls() {
 
     });
 
-  document.addEventListener("keydown", event => {
-
-    if (
-      event.key === "Escape" &&
-      !document
-        .getElementById("behaviorModalOverlay")
-        .classList.contains("hidden")
-    ) {
-
-      closeBehaviorModal();
-
-    }
-
+  // Native dialogs handle Escape and focus restoration. Release scroll locking
+  // for every closing route, including the built-in cancel action.
+  document.getElementById("behaviorModalOverlay").addEventListener("close", () => {
+    document.body.style.overflow = "";
   });
 
+}
+
+// DOM event listeners must return synchronously. Handle unexpected setup failures
+// rather than discarding a rejected promise returned by the asynchronous loader.
+function requestTransactions(page = 0) {
+  loadTransactions(page).catch(error => {
+    showAdminAlert(error?.message || "Could not load transactions.", "error");
+  });
 }
 
 async function loadTransactions(page = 0) {
@@ -161,7 +160,7 @@ function updateStats(summary) {
 }
 
 function riskClass(risk) {
-  if (risk == null) return "muted";
+  if (risk == null || !Number.isFinite(Number(risk)) || !riskPolicy) return "muted";
   if (risk >= riskPolicy.blockThreshold) return "risk-high";
   if (risk >= riskPolicy.challengeThreshold) return "risk-med";
   return "risk-low";
@@ -327,18 +326,15 @@ function openBehaviorModal(tx) {
   for (const [id, formatter, ...keys] of BEHAVIOR_FIELDS) {
     document.getElementById(id).textContent = formatter(getBehaviorMetric(tx, ...keys));
   }
-  document.getElementById("behaviorModalOverlay").classList.remove("hidden");
+  const dialog = document.getElementById("behaviorModalOverlay");
+  if (!dialog.open) dialog.showModal();
   document.body.style.overflow = "hidden";
 }
 
 function closeBehaviorModal() {
 
-  document
-    .getElementById("behaviorModalOverlay")
-    .classList
-    .add("hidden");
-
-  document.body.style.overflow = "";
+  const dialog = document.getElementById("behaviorModalOverlay");
+  if (dialog.open) dialog.close();
 
 }
 
@@ -582,7 +578,7 @@ function formatDate(value) {
 document.addEventListener("click", event => {
 
   const button =
-    event.target.closest(
+    event.target?.closest?.(
       "[data-behavior-transaction-id]"
     );
 

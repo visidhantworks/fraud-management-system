@@ -61,3 +61,66 @@ test('both dashboard pages load the shared renderer before their own script', ()
     assert.ok(html.indexOf('js/ui.js') < html.indexOf('js/' + name + '.js'));
   }
 });
+
+test('admin filters have programmatic labels and the behavior modal is a native named dialog', () => {
+  const html = readFileSync(join(frontend, 'admin-dashboard.html'), 'utf8');
+  for (const id of ['searchInput', 'statusFilter', 'riskSort', 'dateSort']) {
+    assert.match(html, new RegExp('<label[^>]*for="' + id + '"[^>]*>[^<]+</label>'));
+  }
+  assert.match(html, /<dialog\s+id="behaviorModalOverlay"[^>]*aria-labelledby="behaviorModalTitle"/);
+  assert.match(html, /<\/dialog>/);
+  assert.match(html, /<caption[^>]*>Monitored payment transactions<\/caption>/);
+});
+
+test('missing risk policy does not crash rows or invent a risk classification', () => {
+  const ctx = loadDashboard('admin-dashboard.js');
+  assert.equal(ctx.riskClass(180), 'muted');
+  assert.equal(ctx.riskClass(null), 'muted');
+  vm.runInContext('riskPolicy = {blockThreshold:200, challengeThreshold:175}', ctx);
+  assert.equal(ctx.riskClass(174), 'risk-low');
+  assert.equal(ctx.riskClass(175), 'risk-med');
+  assert.equal(ctx.riskClass(200), 'risk-high');
+  assert.equal(ctx.riskClass('not a score'), 'muted');
+});
+
+test('native behavior dialog opens and restores body scrolling on any close route', () => {
+  const ctx = loadDashboard('admin-dashboard.js');
+  const elements = new Map();
+  ctx.document.body = {style: {overflow: ''}};
+  ctx.document.getElementById = id => {
+    if (!elements.has(id)) {
+      const listeners = new Map();
+      elements.set(id, {
+        id, listeners, textContent: '', className: '', classList: {add() {}},
+        addEventListener(type, handler) { listeners.set(type, handler); }
+      });
+    }
+    return elements.get(id);
+  };
+  const dialog = ctx.document.getElementById('behaviorModalOverlay');
+  dialog.open = false;
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; dialog.listeners.get('close')(); };
+  ctx.bindControls();
+  ctx.openBehaviorModal({transactionId: 'TXN-1', behaviorCategory: 'NORMAL'});
+  assert.equal(dialog.open, true);
+  assert.equal(ctx.document.body.style.overflow, 'hidden');
+  assert.equal(ctx.document.getElementById('behaviorTransactionId').textContent, 'Transaction: TXN-1');
+  ctx.closeBehaviorModal();
+  assert.equal(dialog.open, false);
+  assert.equal(ctx.document.body.style.overflow, '');
+  ctx.openBehaviorModal({transactionId: 'TXN-2'});
+  // Native escape/cancel closes the dialog independently of a click handler.
+  dialog.close();
+  assert.equal(ctx.document.body.style.overflow, '');
+});
+
+test('dashboard event entry point is synchronous and handles loader rejections', async () => {
+  const ctx = loadDashboard('admin-dashboard.js');
+  let alert;
+  ctx.loadTransactions = () => Promise.reject(new Error('Dashboard unavailable'));
+  ctx.showAdminAlert = (message, type) => { alert = {message, type}; };
+  assert.equal(ctx.requestTransactions(), undefined);
+  await Promise.resolve();
+  assert.deepEqual(alert, {message: 'Dashboard unavailable', type: 'error'});
+});
