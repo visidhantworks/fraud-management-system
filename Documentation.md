@@ -1797,4 +1797,15 @@ Prerequisites: Java 21, Maven, an accessible SonarQube instance and a valid proj
 
    Do not commit a token, database credentials, generated coverage files or JWT secret. Open the resulting project overview to review ratings, Quality Gate, unresolved issues and security hotspots. The example project key is configurable.
 
-The local quality improvements target maintainability, reliability and security. A rating or gate outcome is **not** guaranteed without the server's actual quality profile, coverage results and hotspot review. In particular, bearer-token storage, the explicitly stateless bearer-only CSRF configuration, dynamically selected SQL ordering fragments (constant expressions and bound caller parameters), and analysis-service transport should be assessed in their deployment context. Existing development accounts are not automatically rotated by the new opt-in seeder; review/remove them before deployment.
+The local quality improvements target maintainability, reliability and security. A rating or gate outcome is **not** guaranteed without the server's actual quality profile, coverage results and hotspot review. In particular, bearer-token storage, dynamically selected SQL ordering fragments (constant expressions and bound caller parameters), and analysis-service transport should be assessed in their deployment context. Existing development accounts are not automatically rotated by the new opt-in seeder; review/remove them before deployment.
+
+
+### CSRF protection for the JWT API
+
+CSRF protection is enabled for all state-changing endpoints, including login, payment submission, security challenge verification and logout. JWT bearer authentication remains stateless; CSRF tokens do not create an HTTP session.
+
+- Before the first state-changing request, call `GET /api/auth/csrf` and retain the server's `XSRF-TOKEN` cookie. The JSON response contains `headerName` (`X-XSRF-TOKEN`) and `token` (the masked token, which differs from the cookie value). The endpoint is public and returns `Cache-Control: no-store`.
+- Send the returned token in the `X-XSRF-TOKEN` header and send the cookie on every POST, PUT, PATCH or DELETE request. Continue to send `Authorization: Bearer <JWT>` on authenticated endpoints. Safe reads do not require a CSRF token.
+- After successful login or logout, retrieve a fresh token and cookie before the next state-changing request. If the CSRF filter returns HTTP 403 with `code: CSRF_INVALID`, refresh the token and retry at most once with the original payload and payment idempotency key. Do not automatically retry other payment denials.
+- Browser clients using the bundled frontend handle this exchange automatically. Postman, curl, and load-testing clients must maintain a cookie jar and supply the returned CSRF header themselves.
+- The cookie is host-only, HttpOnly, and SameSite=Strict, with Secure enabled for HTTPS requests. For production HTTPS behind a TLS-terminating reverse proxy, set `FRM_CSRF_COOKIE_SECURE=true` so cookies remain Secure even where the backend receives HTTP. Leave this setting unset only when local HTTP development requires it.

@@ -1,4 +1,7 @@
 const API_BASE_URL = "";
+const CSRF_HEADER = "X-XSRF-TOKEN";
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS", "TRACE"]);
+let csrfTokenRequest = null;
 
 class ApiError extends Error {
 
@@ -24,6 +27,7 @@ function getToken() {
 
 
 function clearAuthStorage() {
+  csrfTokenRequest = null;
 
   localStorage.removeItem(
     "frm_token"
@@ -99,32 +103,15 @@ async function apiFetch(
   }
 
 
-  let response;
-
-
+  let result;
   try {
-
-    response =
-      await fetch(
-        `${API_BASE_URL}${path}`,
-        {
-          ...fetchOptions,
-          headers
-        }
-      );
-
+    result = await sendApiRequest(path, fetchOptions, headers);
   } catch (error) {
-
-    if (error.name === "AbortError") throw error;
-
-    throw new ApiError(
-      0,
-      "Unable to reach the server. Check your connection and try again."
-    );
+    if (error instanceof ApiError || error.name === "AbortError") throw error;
+    throw new ApiError(0, "Unable to reach the server. Check your connection and try again.");
   }
 
-
-  const data = await readResponseBody(response);
+  const { response, data } = result;
 
   /*
    * Handle HTTP errors.
@@ -141,9 +128,63 @@ async function apiFetch(
     throw new ApiError(response.status, message, data);
   }
 
+  // The backend discards the CSRF cookie after a successful login/logout.
+  if (path === "/api/auth/login" || path === "/api/auth/logout") {
+    csrfTokenRequest = null;
+  }
+
   return data;
 }
 
+
+async function requestCsrfToken() {
+  const response = await fetch(`${API_BASE_URL}/api/auth/csrf`, {
+    method: "GET",
+    credentials: "same-origin",
+    cache: "no-store"
+  });
+  const data = await readResponseBody(response);
+  if (!response.ok || data?.headerName !== CSRF_HEADER || typeof data.token !== "string" || !data.token) {
+    throw new ApiError(response.ok ? 0 : response.status, "Unable to obtain a security token. Please retry.");
+  }
+  return data.token;
+}
+
+function getCsrfToken() {
+  if (!csrfTokenRequest) {
+    // Share one bootstrap request across concurrent mutations; keep the masked
+    // token in memory only. The expected cookie is HttpOnly.
+    const pending = requestCsrfToken();
+    csrfTokenRequest = pending;
+    void pending.catch(() => {
+      if (csrfTokenRequest === pending) csrfTokenRequest = null;
+    });
+  }
+  return csrfTokenRequest;
+}
+
+async function sendApiRequest(path, options, headers) {
+  const method = String(options.method || "GET").toUpperCase();
+  const requiresCsrf = !SAFE_METHODS.has(method);
+  const tokenRequest = requiresCsrf ? getCsrfToken() : null;
+  if (tokenRequest) headers.set(CSRF_HEADER, await tokenRequest);
+
+  const send = () => fetch(`${API_BASE_URL}${path}`, {
+    ...options, credentials: "same-origin", headers
+  });
+  let response = await send();
+  let data = await readResponseBody(response);
+
+  if (requiresCsrf && response.status === 403 && data?.code === "CSRF_INVALID") {
+    // Only retry a rejection from the CSRF filter itself, which happens before
+    // a payment/controller runs. Never replay an ambiguous network failure.
+    if (csrfTokenRequest === tokenRequest) csrfTokenRequest = null;
+    headers.set(CSRF_HEADER, await getCsrfToken());
+    response = await send();
+    data = await readResponseBody(response);
+  }
+  return { response, data };
+}
 
 async function readResponseBody(response) {
   const contentType = response.headers.get("content-type") || "";

@@ -19,7 +19,9 @@ function client(code, status = 401) {
     window: {}, Headers, FormData, crypto: globalThis.crypto,
     localStorage: storage, sessionStorage: storage,
     location: { pathname: '/frontend/user-dashboard.html', replace: path => redirects.push(path) },
-    fetch: async () => Response.json({ code, error: 'Fixture notice' }, { status })
+    fetch: async path => path === "/api/auth/csrf"
+      ? Response.json({headerName: "X-XSRF-TOKEN", token: "fixture-csrf"})
+      : Response.json({ code, error: 'Fixture notice' }, { status })
   };
   vm.runInNewContext(source, context, { filename: sourcePath });
   return { api: context.window.API, values, redirects, context };
@@ -94,4 +96,94 @@ test('unknown results retain attempt key while recorded declines are terminal', 
   for (const data of [{code: 'INVALID_PIN'}, {code: 'PAYMENT_BLOCKED', transactionId: 'TXN-123'}, {code: 'IDEMPOTENCY_CONFLICT'}]) {
     assert.equal(context.isConfirmedPaymentError({data}), true);
   }
+});
+
+test('all mutation APIs send CSRF headers while GET history does not need a bootstrap', async () => {
+  const { api, context } = client('SESSION_INVALID');
+  const calls = [];
+  let generation = 0;
+  context.fetch = async (path, options) => {
+    calls.push({path, headers: new Headers(options.headers), options});
+    if (path === '/api/auth/csrf') {
+      generation++;
+      return Response.json({headerName: 'X-XSRF-TOKEN', token: 'csrf-' + generation});
+    }
+    return Response.json({status: 'SUCCESS'});
+  };
+  await api.getMyTransactions();
+  assert.equal(generation, 0);
+  await api.login('fixture@example.invalid', 'fixture');
+  await api.makePayment({idempotencyKey: 'fixture'});
+  await api.verifySecurityChallenge({transactionId: 'fixture', answer: 'fixture'});
+  await api.logout();
+  assert.equal(generation, 2, 'successful login invalidates the previous CSRF cookie/token');
+  for (const call of calls.filter(call => call.options.method === 'POST')) {
+    assert.ok(call.headers.get('X-XSRF-TOKEN'));
+    assert.equal(call.options.credentials, 'same-origin');
+  }
+  assert.equal(calls.find(call => call.path === '/api/auth/login').headers.get('Authorization'), null);
+  assert.equal(calls.find(call => call.path === '/api/transactions').headers.get('Authorization'), 'Bearer fixture-token');
+  assert.equal(calls.find(call => call.path === '/api/transactions/my').headers.get('X-XSRF-TOKEN'), null);
+});
+
+test('explicit CSRF filter rejection refreshes once and preserves the exact payment body', async () => {
+  const { api, context, values } = client('SESSION_INVALID');
+  let bootstraps = 0;
+  const attempts = [];
+  context.fetch = async (path, options) => {
+    if (path === '/api/auth/csrf') {
+      bootstraps++;
+      return Response.json({headerName: 'X-XSRF-TOKEN', token: 'csrf-' + bootstraps});
+    }
+    attempts.push({body: options.body, token: options.headers.get('X-XSRF-TOKEN')});
+    if (attempts.length === 1) return Response.json({code: 'CSRF_INVALID'}, {status: 403});
+    return Response.json({status: 'SUCCESS'});
+  };
+  const payload = {idempotencyKey: 'same-fixture-key', amount: 100};
+  assert.equal((await api.makePayment(payload)).status, 'SUCCESS');
+  assert.equal(bootstraps, 2);
+  assert.deepEqual(attempts.map(attempt => attempt.token), ['csrf-1', 'csrf-2']);
+  assert.equal(attempts[0].body, attempts[1].body);
+  assert.equal(values.get('frm_token'), 'fixture-token');
+});
+
+test('a normal payment denial never triggers a CSRF retry', async () => {
+  const { api, context } = client('SESSION_INVALID');
+  let attempts = 0;
+  context.fetch = async path => {
+    if (path === '/api/auth/csrf') return Response.json({headerName: 'X-XSRF-TOKEN', token: 'fixture-csrf'});
+    attempts++;
+    return Response.json({code: 'PAYMENT_BLOCKED'}, {status: 403});
+  };
+  await assert.rejects(api.makePayment({}), error => error.data.code === 'PAYMENT_BLOCKED');
+  assert.equal(attempts, 1);
+});
+
+test('a missing or malformed bootstrap token prevents mutation requests', async () => {
+  const { api, context } = client('SESSION_INVALID');
+  let attempts = 0;
+  context.fetch = async path => {
+    if (path === '/api/auth/csrf') return Response.json({headerName: 'X-XSRF-TOKEN', token: ''});
+    attempts++;
+    throw new Error('Mutation must not be sent');
+  };
+  await assert.rejects(api.makePayment({}), error => error.message.includes('security token'));
+  assert.equal(attempts, 0);
+});
+
+test('a repeated explicit CSRF rejection is not retried indefinitely', async () => {
+  const { api, context } = client('SESSION_INVALID');
+  let bootstraps = 0;
+  let attempts = 0;
+  context.fetch = async path => {
+    if (path === '/api/auth/csrf') {
+      bootstraps++;
+      return Response.json({headerName: 'X-XSRF-TOKEN', token: 'csrf-' + bootstraps});
+    }
+    attempts++;
+    return Response.json({code: 'CSRF_INVALID'}, {status: 403});
+  };
+  await assert.rejects(api.makePayment({}), error => error.data.code === 'CSRF_INVALID');
+  assert.equal(bootstraps, 2);
+  assert.equal(attempts, 2);
 });
