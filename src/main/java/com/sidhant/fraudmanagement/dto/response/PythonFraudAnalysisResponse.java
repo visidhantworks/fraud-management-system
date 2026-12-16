@@ -2,7 +2,6 @@ package com.sidhant.fraudmanagement.dto.response;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.sidhant.fraudmanagement.dto.request.PythonFraudAnalysisRequest;
-import java.util.Set;
 
 public class PythonFraudAnalysisResponse {
 
@@ -49,39 +48,64 @@ public class PythonFraudAnalysisResponse {
 
     /** The analyzer is a security boundary: reject missing, non-finite or inconsistent results. */
     public boolean isValidFor(PythonFraudAnalysisRequest request) {
-        if (request == null || request.getTransactionHistory() == null
-                || !nonnegative(averageAmount) || !nonnegative(maximumAmount) || !nonnegative(minimumAmount)
-                || minimumAmount > averageAmount || averageAmount > maximumAmount
-                || transactionCount == null || successfulTransactions == null || failedTransactions == null
-                || successfulTransactions < 0 || failedTransactions < 0
-                || transactionCount != request.getTransactionHistory().size()
-                || (long) successfulTransactions + failedTransactions > transactionCount
-                || !percent(failedTransactionRatio) || !nonnegative(amountDeviationPercentage)
-                || !percent(amountBehaviorRisk) || !percent(failureBehaviorRisk)
-                || !percent(frequencyBehaviorRisk) || !percent(locationBehaviorRisk) || !percent(behavioralRisk)
-                || behaviorCategory == null
-                || !Set.of("NORMAL", "SLIGHTLY_ABNORMAL", "HIGHLY_ABNORMAL").contains(behaviorCategory)) {
-            return false;
-        }
+        return request != null && request.getTransactionHistory() != null
+                && validAmountStatistics()
+                && validCounts(request.getTransactionHistory().size())
+                && validRiskValues()
+                && matchesHistory(request)
+                && consistentWeightedRisk()
+                && (transactionCount != 0 || consistentEmptyHistory())
+                && consistentCategory();
+    }
 
+    private boolean validAmountStatistics() {
+        return nonnegative(averageAmount) && nonnegative(maximumAmount) && nonnegative(minimumAmount)
+                && minimumAmount <= averageAmount && averageAmount <= maximumAmount
+                && nonnegative(amountDeviationPercentage);
+    }
+
+    private boolean validCounts(int expectedCount) {
+        return transactionCount != null && transactionCount == expectedCount
+                && successfulTransactions != null && successfulTransactions >= 0
+                && failedTransactions != null && failedTransactions >= 0
+                && (long) successfulTransactions + failedTransactions <= transactionCount;
+    }
+
+    private boolean validRiskValues() {
+        return percent(failedTransactionRatio) && percent(amountBehaviorRisk)
+                && percent(failureBehaviorRisk) && percent(frequencyBehaviorRisk)
+                && percent(locationBehaviorRisk) && percent(behavioralRisk);
+    }
+
+    private boolean matchesHistory(PythonFraudAnalysisRequest request) {
         long expectedSuccess = request.getTransactionHistory().stream()
                 .filter(t -> "SUCCESS".equalsIgnoreCase(t.getStatus())).count();
         long expectedFailure = request.getTransactionHistory().stream()
                 .filter(t -> "FAILED".equalsIgnoreCase(t.getStatus())).count();
         double expectedRatio = transactionCount == 0 ? 0 : (100.0 * expectedFailure / transactionCount);
-        if (successfulTransactions != expectedSuccess || failedTransactions != expectedFailure
-                || Math.abs(failedTransactionRatio - expectedRatio) > 0.011) return false;
+        return successfulTransactions == expectedSuccess && failedTransactions == expectedFailure
+                && Math.abs(failedTransactionRatio - expectedRatio) <= 0.011;
+    }
 
-        // Python rounds the individual risks and the weighted aggregate to two decimals.
+    private boolean consistentWeightedRisk() {
+        // Python rounds the individual risks and weighted aggregate to two decimals.
         double weighted = amountBehaviorRisk * 0.25 + failureBehaviorRisk * 0.20
                 + frequencyBehaviorRisk * 0.30 + locationBehaviorRisk * 0.25;
-        if (Math.abs(behavioralRisk - weighted) > 0.02) return false;
-        if (transactionCount == 0 && (maximumAmount != 0 || averageAmount != 0 || minimumAmount != 0
-                || amountDeviationPercentage != 0 || behavioralRisk != 0
-                || amountBehaviorRisk != 0 || failureBehaviorRisk != 0
-                || frequencyBehaviorRisk != 0 || locationBehaviorRisk != 0)) return false;
+        return Math.abs(behavioralRisk - weighted) <= 0.02;
+    }
 
+    private boolean consistentEmptyHistory() {
+        return maximumAmount == 0 && averageAmount == 0 && minimumAmount == 0
+                && amountDeviationPercentage == 0 && behavioralRisk == 0
+                && amountBehaviorRisk == 0 && failureBehaviorRisk == 0
+                && frequencyBehaviorRisk == 0 && locationBehaviorRisk == 0;
+    }
+
+    private boolean consistentCategory() {
         // The category is calculated before rounding; allow rounding at its two boundaries.
+        if (behaviorCategory == null) {
+            return false;
+        }
         return switch (behaviorCategory) {
             case "NORMAL" -> behavioralRisk <= 30.01;
             case "SLIGHTLY_ABNORMAL" -> behavioralRisk >= 29.99 && behavioralRisk <= 60.01;
@@ -165,7 +189,7 @@ public class PythonFraudAnalysisResponse {
         this.amountDeviationPercentage = amountDeviationPercentage;
     }
     public Double getAmountBehaviorRisk() {
-    return amountBehaviorRisk;
+        return amountBehaviorRisk;
     }
 
     public void setAmountBehaviorRisk(Double amountBehaviorRisk) {

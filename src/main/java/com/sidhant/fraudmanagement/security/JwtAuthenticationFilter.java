@@ -66,28 +66,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return;
         }
 
-        LocalDateTime now = LocalDateTime.now();
-        LocalDateTime cutoff = now.minus(JwtService.IDLE_TIMEOUT);
-        LocalDateTime writeCutoff = now.minusSeconds(5);
-        if (user.getLastActivityAt() == null || !user.getLastActivityAt().isAfter(cutoff)) {
-            boolean expired = activeSessionRepository.expireIdleSession(user.getId(), sessionId, now, cutoff) > 0;
-            // A concurrent request may have refreshed the session just before expiry.
-            user = expired ? null : activeSessionRepository.findActiveIdentity(sessionId, claims.getSubject()).orElse(null);
-            if (user == null || user.getLastActivityAt() == null || !user.getLastActivityAt().isAfter(cutoff)) {
-                rejectSession(response, expired);
-                return;
-            }
+        var session = refreshSession(user, sessionId, claims.getSubject(), LocalDateTime.now());
+        if (session.identity() == null) {
+            rejectSession(response, session.expired());
+            return;
         }
-
-        if (!user.getLastActivityAt().isAfter(writeCutoff)
-                && activeSessionRepository.touchIfDue(user.getId(), sessionId, now, cutoff, writeCutoff) == 0) {
-            // An update returning zero can indicate a concurrent touch, logout or replacement.
-            user = activeSessionRepository.findActiveIdentity(sessionId, claims.getSubject()).orElse(null);
-            if (user == null || user.getLastActivityAt() == null || !user.getLastActivityAt().isAfter(cutoff)) {
-                rejectSession(response, false);
-                return;
-            }
-        }
+        user = session.identity();
 
         var principal = new AuthenticatedUser(user.getId(), user.getEmail(), sessionId);
         var authorities = List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name()));
@@ -95,6 +79,37 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
         SecurityContextHolder.getContext().setAuthentication(authentication);
         filterChain.doFilter(request, response);
+    }
+
+    private record SessionCheck(ActiveSessionRepository.SessionIdentity identity, boolean expired) {}
+
+    private SessionCheck refreshSession(ActiveSessionRepository.SessionIdentity identity, String sessionId,
+                                        String email, LocalDateTime now) {
+        LocalDateTime cutoff = now.minus(JwtService.IDLE_TIMEOUT);
+        LocalDateTime writeCutoff = now.minusSeconds(5);
+        var user = identity;
+        if (!recentlyActive(user, cutoff)) {
+            boolean expired = activeSessionRepository.expireIdleSession(user.getId(), sessionId, now, cutoff) > 0;
+            if (expired) {
+                return new SessionCheck(null, true);
+            }
+            // A concurrent request may have refreshed the session just before expiry.
+            user = activeSessionRepository.findActiveIdentity(sessionId, email).orElse(null);
+            if (!recentlyActive(user, cutoff)) {
+                return new SessionCheck(null, false);
+            }
+        }
+
+        if (!user.getLastActivityAt().isAfter(writeCutoff)
+                && activeSessionRepository.touchIfDue(user.getId(), sessionId, now, cutoff, writeCutoff) == 0) {
+            // A zero update can mean a concurrent touch, logout or replacement.
+            user = activeSessionRepository.findActiveIdentity(sessionId, email).orElse(null);
+        }
+        return new SessionCheck(recentlyActive(user, cutoff) ? user : null, false);
+    }
+
+    private static boolean recentlyActive(ActiveSessionRepository.SessionIdentity user, LocalDateTime cutoff) {
+        return user != null && user.getLastActivityAt() != null && user.getLastActivityAt().isAfter(cutoff);
     }
 
     private void rejectSession(HttpServletResponse response, boolean expired) throws IOException {

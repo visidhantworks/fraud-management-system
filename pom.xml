@@ -28,6 +28,11 @@
 	</scm>
 	<properties>
 		<java.version>21</java.version>
+		<sonar.sources>src/main,fraud-analysis-service/app,database</sonar.sources>
+		<sonar.tests>src/test,fraud-analysis-service/tests</sonar.tests>
+		<sonar.coverage.jacoco.xmlReportPaths>target/site/jacoco/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
+		<sonar.javascript.lcov.reportPaths>target/lcov.info</sonar.javascript.lcov.reportPaths>
+		<sonar.python.coverage.reportPaths>target/python-coverage.xml</sonar.python.coverage.reportPaths>
 	</properties>
 	<dependencies>
 	<dependency>
@@ -101,5 +106,35 @@
 			</plugin>
 		</plugins>
 	</build>
+
+	<profiles>
+		<profile>
+			<id>quality</id>
+			<build>
+				<plugins>
+					<plugin>
+						<groupId>org.jacoco</groupId>
+						<artifactId>jacoco-maven-plugin</artifactId>
+						<version>0.8.14</version>
+						<executions>
+							<execution>
+								<goals><goal>prepare-agent</goal></goals>
+							</execution>
+							<execution>
+								<id>coverage-report</id>
+								<phase>verify</phase>
+								<goals><goal>report</goal></goals>
+							</execution>
+						</executions>
+					</plugin>
+					<plugin>
+						<groupId>org.sonarsource.scanner.maven</groupId>
+						<artifactId>sonar-maven-plugin</artifactId>
+						<version>5.5.0.6356</version>
+					</plugin>
+				</plugins>
+			</build>
+		</profile>
+	</profiles>
 
 </project>

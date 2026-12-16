@@ -55,6 +55,9 @@ public class TransactionService {
     private static final int HISTORY_PAGE_SIZE = 25;
     private static final int LEGACY_LIMIT = 500;
     private static final int MAX_HISTORY_RETRIES = 6;
+    private static final String LOCKED_MESSAGE = "Transactions are temporarily restricted due to unusual activity.";
+    private static final String TRANSACTION_NOT_FOUND = "Transaction not found";
+    private static final String CHALLENGE_REQUIRED_MESSAGE = "Additional authentication required.";
     private static final String CANCELLED_MESSAGE = "Payment cancelled because the two-minute security challenge expired. Please start a new payment.";
     private final AdminSummaryCache summaryCache;
     private final Clock clock;
@@ -113,7 +116,7 @@ public class TransactionService {
         LocalDateTime now = LocalDateTime.now(clock);
         if (isLocked(snapshot, now)) {
             activeSessionRepository.closeSession(userId, now);
-            throw new TransactionBlockedException("Transactions are temporarily restricted due to unusual activity.");
+            throw new TransactionBlockedException(LOCKED_MESSAGE);
         }
 
         String pinHash = snapshot.getPinHash();
@@ -144,7 +147,7 @@ public class TransactionService {
 
     private TransactionResponse finishPayment(PaymentOutcome outcome) {
         if (outcome == null) {
-            throw new TransactionBlockedException("Transactions are temporarily restricted due to unusual activity.");
+            throw new TransactionBlockedException(LOCKED_MESSAGE);
         }
         if (outcome.response().getStatus() == TransactionStatus.BLOCKED) {
             throw new TransactionBlockedException("Transaction blocked due to security checks. Please sign in again.",
@@ -162,8 +165,7 @@ public class TransactionService {
                 || !sameCoordinate(existing.getLongitude(), request.getLongitude())) {
             throw new IdempotencyConflictException();
         }
-        var assessment = fraudAssessmentRepository.findByTransaction_Id(existing.getId())
-                .orElseThrow(() -> new TransactionFailedException("Fraud assessment not found"));
+        var assessment = findAssessment(existing);
         expireIfDue(existing, assessment, LocalDateTime.now(clock));
         // The PIN is never stored as part of a replay fingerprint. A corrected PIN is
         // a new attempt and must use a new key; replay only reports the existing decision.
@@ -174,7 +176,7 @@ public class TransactionService {
         String message = existing.isChallengeExpired() ? CANCELLED_MESSAGE
                 : switch (status) {
                     case SUCCESS -> "Payment already approved.";
-                    case SECURITY_CHALLENGE_REQUIRED -> "Additional authentication required.";
+                    case SECURITY_CHALLENGE_REQUIRED -> CHALLENGE_REQUIRED_MESSAGE;
                     case FAILED -> "Payment already rejected.";
                     case BLOCKED -> "Payment already blocked.";
                 };
@@ -198,7 +200,7 @@ public class TransactionService {
     }
 
     private static final class HistoryChanged extends RuntimeException {
-        private final List<Transaction> history;
+        private final transient List<Transaction> history;
         private HistoryChanged(List<Transaction> history) {
             super(null, null, false, false);
             this.history = history;
@@ -231,6 +233,32 @@ public class TransactionService {
         double combinedRisk = risks.total() + analysis.getBehavioralRisk();
         TransactionStatus status = TransactionStatus.forPayment(combinedRisk, pinValid);
 
+        Transaction transaction = createTransaction(user, request, status, now);
+        FraudAssessment assessment = createAssessment(transaction, risks, analysis, combinedRisk, now);
+
+        saveTriggeredRule(assessment, FraudRiskService.AMOUNT_RULE, risks.amount(), now);
+        saveTriggeredRule(assessment, FraudRiskService.FREQUENCY_RULE, risks.frequency(), now);
+        saveTriggeredRule(assessment, FraudRiskService.LOCATION_RULE, risks.location(), now);
+        saveTriggeredRule(assessment, FraudRiskService.FAILED_ATTEMPTS_RULE, risks.failedAttempts(), now);
+
+        if (status == TransactionStatus.BLOCKED) {
+            user.setTransactionLockedUntil(now.plusMinutes(20));
+            activeSessionRepository.closeSession(userId, now);
+        } else if (user.getTransactionLockedUntil() != null) {
+            user.setTransactionLockedUntil(null);
+        }
+
+        summaryCache.invalidateAfterCommit();
+        TransactionResponse result = switch (status) {
+            case SECURITY_CHALLENGE_REQUIRED -> response(transaction, userId, user.getSecurityQuestion(),
+                    CHALLENGE_REQUIRED_MESSAGE);
+            case SUCCESS -> response(transaction, userId, null, "Payment successful.");
+            case BLOCKED, FAILED -> response(transaction, userId, null, null);
+        };
+        return new PaymentOutcome(result, status == TransactionStatus.FAILED);
+    }
+
+    private Transaction createTransaction(User user, PaymentRequest request, TransactionStatus status, LocalDateTime now) {
         Transaction transaction = new Transaction();
         transaction.setTransactionId("TXN-" + UUID.randomUUID());
         transaction.setIdempotencyKey(request.getIdempotencyKey());
@@ -241,7 +269,11 @@ public class TransactionService {
         transaction.setStatus(status);
         transaction.setCreatedAt(now);
         transactionRepository.save(transaction);
+        return transaction;
+    }
 
+    private FraudAssessment createAssessment(Transaction transaction, FraudRiskService.RiskScores risks,
+                                             PythonFraudAnalysisResponse analysis, double combinedRisk, LocalDateTime now) {
         FraudAssessment assessment = new FraudAssessment();
         assessment.setTransaction(transaction);
         assessment.setRiskScore(risks.total());
@@ -261,32 +293,17 @@ public class TransactionService {
         assessment.setFrequencyBehaviorRisk(analysis.getFrequencyBehaviorRisk());
         assessment.setLocationBehaviorRisk(analysis.getLocationBehaviorRisk());
         assessment.setBehaviorCategory(analysis.getBehaviorCategory());
-        assessment.setSecurityChallengeRequired(status == TransactionStatus.SECURITY_CHALLENGE_REQUIRED);
+        assessment.setSecurityChallengeRequired(transaction.getStatus() == TransactionStatus.SECURITY_CHALLENGE_REQUIRED);
         assessment.setSecurityChallengePassed(false);
-        assessment.setDecision(status.name());
+        assessment.setDecision(transaction.getStatus().name());
         assessment.setCreatedAt(now);
         fraudAssessmentRepository.save(assessment);
+        return assessment;
+    }
 
-        saveTriggeredRule(assessment, FraudRiskService.AMOUNT_RULE, risks.amount(), now);
-        saveTriggeredRule(assessment, FraudRiskService.FREQUENCY_RULE, risks.frequency(), now);
-        saveTriggeredRule(assessment, FraudRiskService.LOCATION_RULE, risks.location(), now);
-        saveTriggeredRule(assessment, FraudRiskService.FAILED_ATTEMPTS_RULE, risks.failedAttempts(), now);
-
-        if (status == TransactionStatus.BLOCKED) {
-            user.setTransactionLockedUntil(now.plusMinutes(20));
-            activeSessionRepository.closeSession(userId, now);
-        } else if (user.getTransactionLockedUntil() != null) {
-            user.setTransactionLockedUntil(null);
-        }
-
-        summaryCache.invalidateAfterCommit();
-        TransactionResponse result = switch (status) {
-            case SECURITY_CHALLENGE_REQUIRED -> response(transaction, userId, user.getSecurityQuestion(),
-                    "Additional authentication required.");
-            case SUCCESS -> response(transaction, userId, null, "Payment successful.");
-            case BLOCKED, FAILED -> response(transaction, userId, null, null);
-        };
-        return new PaymentOutcome(result, status == TransactionStatus.FAILED);
+    private FraudAssessment findAssessment(Transaction transaction) {
+        return fraudAssessmentRepository.findByTransaction_Id(transaction.getId())
+                .orElseThrow(() -> new TransactionFailedException("Fraud assessment not found"));
     }
 
     private void saveTriggeredRule(FraudAssessment assessment, String ruleCode, int riskPoints, LocalDateTime now) {
@@ -308,10 +325,10 @@ public class TransactionService {
         LocalDateTime now = LocalDateTime.now(clock);
         if (isLocked(user, now)) {
             activeSessionRepository.closeSession(userId, now);
-            throw new TransactionBlockedException("Transactions are temporarily restricted due to unusual activity.");
+            throw new TransactionBlockedException(LOCKED_MESSAGE);
         }
         Transaction transaction = transactionRepository.findByTransactionIdAndUserId(request.getTransactionId(), userId)
-                .orElseThrow(() -> new TransactionFailedException("Transaction not found"));
+                .orElseThrow(() -> new TransactionFailedException(TRANSACTION_NOT_FOUND));
         if (transaction.isChallengeExpired()) {
             return response(transaction, userId, null, CANCELLED_MESSAGE);
         }
@@ -319,8 +336,7 @@ public class TransactionService {
             throw new TransactionFailedException("Security challenge is not required for this transaction");
         }
 
-        FraudAssessment assessment = fraudAssessmentRepository.findByTransaction_Id(transaction.getId())
-                .orElseThrow(() -> new TransactionFailedException("Fraud assessment not found"));
+        FraudAssessment assessment = findAssessment(transaction);
         if (expireIfDue(transaction, assessment, LocalDateTime.now(clock))) {
             return response(transaction, userId, null, CANCELLED_MESSAGE);
         }
@@ -366,14 +382,7 @@ public class TransactionService {
         for (var candidate : candidates) {
             try {
                 paymentWrites.executeWithoutResult(context -> {
-                    if (userRepository.findByIdForUpdate(candidate.getUserId()).isEmpty()) return;
-                    transactionRepository.findByTransactionIdAndUserId(candidate.getTransactionId(), candidate.getUserId())
-                            .filter(tx -> tx.getStatus() == TransactionStatus.SECURITY_CHALLENGE_REQUIRED)
-                            .ifPresent(tx -> {
-                                var assessment = fraudAssessmentRepository.findByTransaction_Id(tx.getId())
-                                        .orElseThrow(() -> new TransactionFailedException("Fraud assessment not found"));
-                                expireIfDue(tx, assessment, LocalDateTime.now(clock));
-                            });
+                    expireCandidate(candidate.getUserId(), candidate.getTransactionId());
                 });
             } catch (RuntimeException failure) {
                 log.warn("Could not expire challenge {} ({})", candidate.getTransactionId(),
@@ -382,15 +391,23 @@ public class TransactionService {
         }
     }
 
+    private void expireCandidate(Long userId, String transactionId) {
+        if (userRepository.findByIdForUpdate(userId).isEmpty()) {
+            return;
+        }
+        transactionRepository.findByTransactionIdAndUserId(transactionId, userId)
+                .filter(tx -> tx.getStatus() == TransactionStatus.SECURITY_CHALLENGE_REQUIRED)
+                .ifPresent(tx -> expireIfDue(tx, findAssessment(tx), LocalDateTime.now(clock)));
+    }
+
     @Transactional
     public TransactionResponse getPaymentStatus(Long userId, String transactionId) {
         User user = findLockedUser(userId);
         Transaction tx = transactionRepository.findByTransactionIdAndUserId(transactionId, userId)
-                .orElseThrow(() -> new TransactionFailedException("Transaction not found"));
+                .orElseThrow(() -> new TransactionFailedException(TRANSACTION_NOT_FOUND));
         LocalDateTime now = LocalDateTime.now(clock);
         if (challengeDue(tx, now)) {
-            var assessment = fraudAssessmentRepository.findByTransaction_Id(tx.getId())
-                    .orElseThrow(() -> new TransactionFailedException("Fraud assessment not found"));
+            var assessment = findAssessment(tx);
             expireIfDue(tx, assessment, now);
         }
         String question = tx.getStatus() == TransactionStatus.SECURITY_CHALLENGE_REQUIRED
@@ -462,10 +479,7 @@ public class TransactionService {
     }
 
     private TransactionResponse response(Transaction transaction, Long userId, String question, String message) {
-        var response = new TransactionResponse(transaction.getTransactionId(), userId, transaction.getAmount(),
-                transaction.getLatitude(), transaction.getLongitude(), transaction.getStatus(), transaction.getCreatedAt(),
-                question, message);
-        response.setChallengeExpired(transaction.isChallengeExpired());
+        var response = new TransactionResponse(transaction, userId, question, message);
         if (transaction.getStatus() == TransactionStatus.SECURITY_CHALLENGE_REQUIRED) {
             var deadline = transaction.getCreatedAt().plus(CHALLENGE_LIFETIME);
             response.setChallengeExpiresAt(deadline.atZone(clock.getZone()).toInstant());

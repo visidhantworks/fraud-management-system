@@ -73,27 +73,31 @@ public class AdminMonitoringService {
         PageCursor boundary = cursor == null || cursor.isEmpty() ? null : PageCursor.decode(cursor, scope);
         int offset = cursor == null ? Math.multiplyExact(page, PAGE_SIZE) : 0;
         if (boundary == null && search.isEmpty() && "NONE".equals(riskSort)) {
-            // Date-only pages can load the entities directly from the original
-            // ordered index rather than fetching projection IDs first.
-            var direction = "ASC".equals(dateSort) ? Sort.Direction.ASC : Sort.Direction.DESC;
-            var request = PageRequest.of(offset / PAGE_SIZE, PAGE_SIZE,
-                    Sort.by(direction, "createdAt").and(Sort.by(Sort.Direction.DESC, "id")));
-            var slice = status == null ? transactionRepository.findAllBy(request)
-                    : transactionRepository.findByStatus(status, request);
-            var transactions = slice.getContent();
-            String next = null;
-            if (slice.hasNext()) {
-                var last = transactions.getLast();
-                next = new PageCursor(last.getCreatedAt(), last.getId(), null).encode(scope);
-            }
-            return new AdminTransactionPage(loadDetails(transactions), page, slice.hasNext(),
-                    includeSummary ? summaryCache.get() : null, next);
+            return datePage(page, status, dateSort, includeSummary, scope, offset);
         }
         var rows = searchRepository.findPage(status, search, riskSort, dateSort, boundary, offset, PAGE_SIZE + 1);
         boolean hasNext = rows.size() > PAGE_SIZE;
         var visible = rows.subList(0, Math.min(rows.size(), PAGE_SIZE));
         String next = hasNext ? visible.getLast().cursor().encode(scope) : null;
         return new AdminTransactionPage(loadDetails(orderedTransactions(visible)), page, hasNext,
+                includeSummary ? summaryCache.get() : null, next);
+    }
+
+    private AdminTransactionPage datePage(int page, TransactionStatus status, String dateSort,
+                                          boolean includeSummary, String scope, int offset) {
+        // The date-only path loads entities directly from the ordered index.
+        var direction = "ASC".equals(dateSort) ? Sort.Direction.ASC : Sort.Direction.DESC;
+        var request = PageRequest.of(offset / PAGE_SIZE, PAGE_SIZE,
+                Sort.by(direction, "createdAt").and(Sort.by(Sort.Direction.DESC, "id")));
+        var slice = status == null ? transactionRepository.findAllBy(request)
+                : transactionRepository.findByStatus(status, request);
+        var transactions = slice.getContent();
+        String next = null;
+        if (slice.hasNext()) {
+            var last = transactions.getLast();
+            next = new PageCursor(last.getCreatedAt(), last.getId(), null).encode(scope);
+        }
+        return new AdminTransactionPage(loadDetails(transactions), page, slice.hasNext(),
                 includeSummary ? summaryCache.get() : null, next);
     }
 
@@ -121,151 +125,9 @@ public class AdminMonitoringService {
         return transactions.stream()
                 .map(transaction -> {
                     FraudAssessment assessment = byTransaction.get(transaction.getId());
-                    return convertToResponse(transaction, assessment,
+                    return new AdminTransactionResponse(transaction, assessment,
                             assessment == null ? null : rulesByAssessment.get(assessment.getId()));
                 })
                 .toList();
-    }
-
-    private AdminTransactionResponse convertToResponse(
-            Transaction transaction, FraudAssessment assessment, String triggeredRules
-    ) {
-
-        Integer riskScore = null;
-
-        Double springRiskScore = null;
-        Double pythonBehavioralRisk = null;
-        Double combinedRisk = null;
-
-        Double averageAmount = null;
-        Double maximumAmount = null;
-        Double minimumAmount = null;
-
-        Integer transactionCount = null;
-        Integer successfulTransactions = null;
-        Integer failedTransactions = null;
-
-        Double failedTransactionRatio = null;
-        Double amountDeviationPercentage = null;
-
-        Double amountBehaviorRisk = null;
-        Double failureBehaviorRisk = null;
-        Double frequencyBehaviorRisk = null;
-        Double locationBehaviorRisk = null;
-
-        String behaviorCategory = null;
-
-        if (assessment != null) {
-
-            riskScore = assessment.getRiskScore();
-
-            // Spring + Python risk values
-            springRiskScore = assessment.getSpringRiskScore();
-
-            pythonBehavioralRisk =
-                    assessment.getPythonBehavioralRisk();
-
-            combinedRisk =
-                    assessment.getCombinedRisk();
-
-            // Detailed Python behavioral analysis
-            averageAmount =
-                    assessment.getAverageAmount();
-
-            maximumAmount =
-                    assessment.getMaximumAmount();
-
-            minimumAmount =
-                    assessment.getMinimumAmount();
-
-            transactionCount =
-                    assessment.getTransactionCount();
-
-            successfulTransactions =
-                    assessment.getSuccessfulTransactions();
-
-            failedTransactions =
-                    assessment.getFailedTransactions();
-
-            failedTransactionRatio =
-                    assessment.getFailedTransactionRatio();
-
-            amountDeviationPercentage =
-                    assessment.getAmountDeviationPercentage();
-
-            amountBehaviorRisk =
-                    assessment.getAmountBehaviorRisk();
-
-            failureBehaviorRisk =
-                    assessment.getFailureBehaviorRisk();
-
-            frequencyBehaviorRisk =
-                    assessment.getFrequencyBehaviorRisk();
-
-            locationBehaviorRisk =
-                    assessment.getLocationBehaviorRisk();
-
-            behaviorCategory =
-                    assessment.getBehaviorCategory();
-        }
-
-        var response = new AdminTransactionResponse(
-
-                transaction.getTransactionId(),
-
-                transaction.getUser().getId(),
-
-                transaction.getUser().getName(),
-
-                transaction.getUser().getEmail(),
-
-                transaction.getAmount(),
-
-                transaction.getLatitude(),
-
-                transaction.getLongitude(),
-
-                riskScore,
-
-                triggeredRules,
-
-                transaction.getStatus(),
-
-                transaction.getCreatedAt(),
-
-                springRiskScore,
-
-                pythonBehavioralRisk,
-
-                combinedRisk,
-
-                averageAmount,
-
-                maximumAmount,
-
-                minimumAmount,
-
-                transactionCount,
-
-                successfulTransactions,
-
-                failedTransactions,
-
-                failedTransactionRatio,
-
-                amountDeviationPercentage,
-
-                amountBehaviorRisk,
-
-                failureBehaviorRisk,
-
-                frequencyBehaviorRisk,
-
-                locationBehaviorRisk,
-
-                behaviorCategory
-        );
-        response.setChallengeExpired(transaction.isChallengeExpired());
-        return response;
     }
 }

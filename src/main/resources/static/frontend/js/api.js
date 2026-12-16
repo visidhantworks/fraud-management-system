@@ -124,31 +124,7 @@ async function apiFetch(
   }
 
 
-  let data = null;
-
-  const contentType =
-    response.headers.get(
-      "content-type"
-    ) || "";
-
-
-  if (
-    contentType.includes(
-      "application/json"
-    )
-  ) {
-
-    try {
-      data = await response.json();
-    } catch (_) {}
-
-  } else {
-
-    try {
-      data = await response.text();
-    } catch (_) {}
-  }
-
+  const data = await readResponseBody(response);
 
   /*
    * Handle HTTP errors.
@@ -168,6 +144,16 @@ async function apiFetch(
   return data;
 }
 
+
+async function readResponseBody(response) {
+  const contentType = response.headers.get("content-type") || "";
+  try {
+    return contentType.includes("application/json") ? await response.json() : await response.text();
+  } catch {
+    // A malformed or absent response body cannot invalidate the HTTP status.
+    return null;
+  }
+}
 
 function friendlyHttpMessage(
   status
@@ -205,7 +191,7 @@ function pendingPayment(userId) {
     const value = JSON.parse(stored);
     return value.idempotencyKey && Number.isFinite(value.amount)
       && Number.isFinite(value.latitude) && Number.isFinite(value.longitude) ? value : null;
-  } catch (_) {
+  } catch {
     return null;
   }
 }

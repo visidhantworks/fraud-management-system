@@ -15,7 +15,7 @@ function saveSession(loginResponse) {
 function getCurrentUser() {
   try {
     return JSON.parse(localStorage.getItem("frm_user") || "null");
-  } catch (_) {
+  } catch {
     return null;
   }
 }
@@ -32,7 +32,6 @@ async function logout() {
   } catch (error) {
 
     if (error.status === 401) return;
-    console.error("Logout failed:", error);
 
     alert(error.message || "Logout failed.");
 

@@ -28,6 +28,9 @@ public class SecurityConfig {
             HttpSecurity http
     ) throws Exception {
 
+        // Authentication is exclusively through an explicit Authorization bearer header,
+        // never an automatically submitted session cookie. Keep CSRF protection under
+        // review if cookie-based authentication is introduced.
         http
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session ->

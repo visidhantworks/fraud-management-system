@@ -5,7 +5,6 @@ let summaryPending = true;
 let riskPolicy;
 let activeRequest = null;
 let searchTimer;
-let selectedBehaviorTransaction = null;
 
 document.addEventListener("DOMContentLoaded", async () => {
 
@@ -20,7 +19,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   await loadTransactions();
 
 });
-
 
 function setAdminIdentity(user) {
 
@@ -38,7 +36,6 @@ function setAdminIdentity(user) {
   document.getElementById("topAvatar").textContent = initial;
 
 }
-
 
 function bindControls() {
 
@@ -66,11 +63,9 @@ function bindControls() {
     .getElementById("behaviorModalClose")
     .addEventListener("click", closeBehaviorModal);
 
-
   document
     .getElementById("behaviorModalCloseButton")
     .addEventListener("click", closeBehaviorModal);
-
 
   document
     .getElementById("behaviorModalOverlay")
@@ -83,7 +78,6 @@ function bindControls() {
       }
 
     });
-
 
   document.addEventListener("keydown", event => {
 
@@ -101,7 +95,6 @@ function bindControls() {
   });
 
 }
-
 
 async function loadTransactions(page = 0) {
   if (page === 0) adminCursors = [""];
@@ -167,247 +160,82 @@ function updateStats(summary) {
   document.getElementById("highRiskCount").textContent = summary.highRisk;
 }
 
-function renderTable(list) {
-
-  const body =
-    document.getElementById("transactionsBody");
-
-
-  body.innerHTML = "";
-
-
-  document
-    .getElementById("tableEmpty")
-    .classList
-    .toggle(
-      "hidden",
-      list.length !== 0
-    );
-
-
-  document
-    .getElementById("transactionsTableWrap")
-    .classList
-    .toggle(
-      "hidden",
-      list.length === 0
-    );
-
-
-  list.forEach(tx => {
-
-    const status =
-      String(
-        tx.status ||
-        tx.decision ||
-        "UNKNOWN"
-      ).toUpperCase();
-
-
-    const risk = tx.combinedRisk;
-    const riskClass = risk == null ? "muted"
-      : risk >= riskPolicy.blockThreshold ? "risk-high"
-      : risk >= riskPolicy.challengeThreshold ? "risk-med" : "risk-low";
-
-
-    const transactionId =
-      tx.transactionId ??
-      tx.id ??
-      "—";
-
-
-    const behaviorCategory =
-      getBehaviorCategory(tx);
-
-
-    const tr =
-      document.createElement("tr");
-
-
-    tr.innerHTML = `
-
-      <td>
-        <strong>
-          ${escapeHtml(transactionId)}
-        </strong>
-      </td>
-
-
-      <td>
-        ${escapeHtml(
-          tx.userName ??
-          tx.userId ??
-          "—"
-        )}
-      </td>
-
-
-      <td>
-        ${escapeHtml(
-          tx.userEmail ??
-          "—"
-        )}
-      </td>
-
-
-      <td class="amount">
-        ${escapeHtml(
-          formatCurrency(tx.amount)
-        )}
-      </td>
-
-
-      <td class="location">
-        ${escapeHtml(
-          formatLocation(
-            tx.latitude,
-            tx.longitude
-          )
-        )}
-      </td>
-
-
-      <td>
-        <span class="risk-score ${riskClass}">
-          ${risk == null ? "—" : Number(risk).toFixed(2)}
-        </span>
-      </td>
-
-      <td>${escapeHtml(tx.riskScore ?? "—")}</td>
-
-      <td>
-        <div class="rules">
-          ${renderRules(
-            tx.triggeredRules
-          )}
-        </div>
-      </td>
-
-
-      <td>
-        ${renderBehaviorButton(tx)}
-      </td>
-
-
-      <td>
-        <span
-          class="status-badge status-${status.toLowerCase()}"
-        >
-          ${tx.challengeExpired ? "Cancelled (expired)" : status === "SECURITY_CHALLENGE_REQUIRED" ? "Verification required" : escapeHtml(status)}
-        </span>
-      </td>
-
-
-      <td class="muted">
-        ${escapeHtml(
-          formatDate(
-            tx.createdAt ??
-            tx.transactionTime ??
-            tx.timestamp
-          )
-        )}
-      </td>
-
-    `;
-
-
-    body.appendChild(tr);
-
-  });
-
+function riskClass(risk) {
+  if (risk == null) return "muted";
+  if (risk >= riskPolicy.blockThreshold) return "risk-high";
+  if (risk >= riskPolicy.challengeThreshold) return "risk-med";
+  return "risk-low";
 }
 
+function renderTable(list) {
+  const body = document.getElementById("transactionsBody");
+  body.replaceChildren();
+  document.getElementById("tableEmpty").classList.toggle("hidden", list.length !== 0);
+  document.getElementById("transactionsTableWrap").classList.toggle("hidden", list.length === 0);
+  list.forEach(tx => body.appendChild(renderTransactionRow(tx)));
+}
+
+function renderTransactionRow(tx) {
+  const row = createUiElement("tr");
+  appendTextCell(row, tx.transactionId ?? tx.id ?? "—", "", true);
+  appendTextCell(row, tx.userName ?? tx.userId ?? "—");
+  appendTextCell(row, tx.userEmail ?? "—");
+  appendTextCell(row, formatCurrency(tx.amount), "amount");
+  appendTextCell(row, formatLocation(tx.latitude, tx.longitude), "location");
+
+  const risk = tx.combinedRisk;
+  const riskCell = createUiElement("td");
+  riskCell.appendChild(createUiElement("span", "risk-score " + riskClass(risk),
+    risk == null ? "—" : Number(risk).toFixed(2)));
+  row.appendChild(riskCell);
+  appendTextCell(row, tx.riskScore ?? "—");
+
+  const rulesCell = createUiElement("td");
+  rulesCell.appendChild(renderRules(tx.triggeredRules));
+  row.appendChild(rulesCell);
+
+  const behaviorCell = createUiElement("td");
+  behaviorCell.appendChild(renderBehaviorButton(tx));
+  row.appendChild(behaviorCell);
+
+  const statusCell = createUiElement("td");
+  statusCell.appendChild(createStatusBadge(tx));
+  row.appendChild(statusCell);
+  appendTextCell(row, formatDate(tx.createdAt ?? tx.transactionTime ?? tx.timestamp), "muted");
+  return row;
+}
+
+function behaviorClass(category) {
+  switch (normalizeBehaviorCategory(category)) {
+    case "NORMAL": return "behavior-normal";
+    case "SLIGHTLY_ABNORMAL": return "behavior-slightly-abnormal";
+    case "HIGHLY_ABNORMAL": return "behavior-highly-abnormal";
+    default: return "behavior-unavailable";
+  }
+}
 
 function renderBehaviorButton(tx) {
-
-  const category =
-    getBehaviorCategory(tx);
-
-
-  /*
-   * If backend does not provide behavioral
-   * analysis, do not fabricate a category.
-   */
-
+  const category = getBehaviorCategory(tx);
   if (!category) {
-
-    return `
-      <span class="behavior-button behavior-unavailable">
-        Not available
-      </span>
-    `;
-
+    return createUiElement("span", "behavior-button behavior-unavailable", "Not available");
   }
-
-
-  const normalized =
-    normalizeBehaviorCategory(category);
-
-
-  const cssClass =
-    normalized === "NORMAL"
-      ? "behavior-normal"
-      : normalized === "SLIGHTLY_ABNORMAL"
-        ? "behavior-slightly-abnormal"
-        : normalized === "HIGHLY_ABNORMAL"
-          ? "behavior-highly-abnormal"
-          : "behavior-unavailable";
-
-
-  const label =
-    formatBehaviorCategory(category);
-
-
-  return `
-    <button
-      type="button"
-      class="behavior-button ${cssClass}"
-      data-behavior-transaction-id="${escapeHtml(
-        String(
-          tx.transactionId ??
-          tx.id ??
-          ""
-        )
-      )}"
-    >
-      ${escapeHtml(label)}
-    </button>
-  `;
-
+  const button = createUiElement("button", "behavior-button " + behaviorClass(category),
+    formatBehaviorCategory(category));
+  button.type = "button";
+  button.dataset.behaviorTransactionId = String(tx.transactionId ?? tx.id ?? "");
+  return button;
 }
-
 
 function renderRules(rules) {
-
-  if (!Array.isArray(rules)) {
-
-    return rules
-      ? `<span class="rule-tag">
-           ${escapeHtml(rules)}
-         </span>`
-      : `<span class="muted">None</span>`;
-
+  const container = createUiElement("div", "rules");
+  const list = Array.isArray(rules) ? rules : (rules ? [rules] : []);
+  if (list.length === 0) {
+    container.appendChild(createUiElement("span", "muted", "None"));
+  } else {
+    list.forEach(rule => container.appendChild(createUiElement("span", "rule-tag", rule)));
   }
-
-
-  if (!rules.length) {
-
-    return `<span class="muted">None</span>`;
-
-  }
-
-
-  return rules
-    .map(
-      rule =>
-        `<span class="rule-tag">
-          ${escapeHtml(rule)}
-        </span>`
-    )
-    .join("");
-
+  return container;
 }
-
 
 function getBehaviorObject(tx) {
 
@@ -426,12 +254,10 @@ function getBehaviorObject(tx) {
 
 }
 
-
 function getBehaviorCategory(tx) {
 
   const behavior =
     getBehaviorObject(tx);
-
 
   return (
     behavior.behaviorCategory ??
@@ -442,12 +268,10 @@ function getBehaviorCategory(tx) {
 
 }
 
-
 function getBehavioralRisk(tx) {
 
   const behavior =
     getBehaviorObject(tx);
-
 
   return (
     behavior.behavioralRisk ??
@@ -458,12 +282,10 @@ function getBehavioralRisk(tx) {
 
 }
 
-
 function getBehaviorMetric(tx, ...keys) {
 
   const behavior =
     getBehaviorObject(tx);
-
 
   for (const key of keys) {
 
@@ -478,283 +300,54 @@ function getBehaviorMetric(tx, ...keys) {
 
   }
 
-
   return null;
 
 }
 
+const BEHAVIOR_FIELDS = [
+  ["behaviorAverageAmount", formatCurrencyOrDash, "averageAmount", "average_amount"],
+  ["behaviorMaximumAmount", formatCurrencyOrDash, "maximumAmount", "maximum_amount", "maxAmount", "max_amount"],
+  ["behaviorMinimumAmount", formatCurrencyOrDash, "minimumAmount", "minimum_amount", "minAmount", "min_amount"],
+  ["behaviorTransactionCount", formatNumber, "transactionCount", "transaction_count"],
+  ["behaviorSuccessfulTransactions", formatNumber, "successfulTransactions", "successful_transactions"],
+  ["behaviorFailedTransactions", formatNumber, "failedTransactions", "failed_transactions"],
+  ["behaviorFailedTransactionRatio", formatPercentage, "failedTransactionRatio", "failed_transaction_ratio"],
+  ["behaviorAmountDeviation", formatPercentage, "amountDeviationPercentage", "amount_deviation_percentage", "amountDeviation", "amount_deviation"],
+  ["behaviorAmountRisk", formatNumber, "amountBehaviorRisk", "amount_behavior_risk"],
+  ["behaviorFailureRisk", formatNumber, "failureBehaviorRisk", "failure_behavior_risk"],
+  ["behaviorFrequencyRisk", formatNumber, "frequencyBehaviorRisk", "frequency_behavior_risk"],
+  ["behaviorLocationRisk", formatNumber, "locationBehaviorRisk", "location_behavior_risk"]
+];
 
 function openBehaviorModal(tx) {
-
-  selectedBehaviorTransaction = tx;
-
-
-  const transactionId =
-    tx.transactionId ??
-    tx.id ??
-    "—";
-
-
-  const category =
-    getBehaviorCategory(tx);
-
-
-  const behavioralRisk =
-    getBehavioralRisk(tx);
-
-
-  document.getElementById(
-    "behaviorTransactionId"
-  ).textContent =
-    `Transaction: ${transactionId}`;
-
-
-  setBehaviorCategory(category);
-
-
-  document.getElementById(
-    "behavioralRisk"
-  ).textContent =
-    formatNumber(
-      behavioralRisk
-    );
-
-
-  /*
-   * Transaction behavior
-   */
-
-  document.getElementById(
-    "behaviorAverageAmount"
-  ).textContent =
-    formatCurrencyOrDash(
-      getBehaviorMetric(
-        tx,
-        "averageAmount",
-        "average_amount"
-      )
-    );
-
-
-  document.getElementById(
-    "behaviorMaximumAmount"
-  ).textContent =
-    formatCurrencyOrDash(
-      getBehaviorMetric(
-        tx,
-        "maximumAmount",
-        "maximum_amount",
-        "maxAmount",
-        "max_amount"
-      )
-    );
-
-
-  document.getElementById(
-    "behaviorMinimumAmount"
-  ).textContent =
-    formatCurrencyOrDash(
-      getBehaviorMetric(
-        tx,
-        "minimumAmount",
-        "minimum_amount",
-        "minAmount",
-        "min_amount"
-      )
-    );
-
-
-  document.getElementById(
-    "behaviorTransactionCount"
-  ).textContent =
-    formatNumber(
-      getBehaviorMetric(
-        tx,
-        "transactionCount",
-        "transaction_count"
-      )
-    );
-
-
-  document.getElementById(
-    "behaviorSuccessfulTransactions"
-  ).textContent =
-    formatNumber(
-      getBehaviorMetric(
-        tx,
-        "successfulTransactions",
-        "successful_transactions"
-      )
-    );
-
-
-  document.getElementById(
-    "behaviorFailedTransactions"
-  ).textContent =
-    formatNumber(
-      getBehaviorMetric(
-        tx,
-        "failedTransactions",
-        "failed_transactions"
-      )
-    );
-
-
-  document.getElementById(
-    "behaviorFailedTransactionRatio"
-  ).textContent =
-    formatPercentage(
-      getBehaviorMetric(
-        tx,
-        "failedTransactionRatio",
-        "failed_transaction_ratio"
-      )
-    );
-
-
-  /*
-   * Risk components
-   */
-
-  document.getElementById(
-    "behaviorAmountDeviation"
-  ).textContent =
-    formatPercentage(
-      getBehaviorMetric(
-        tx,
-        "amountDeviationPercentage",
-        "amount_deviation_percentage",
-        "amountDeviation",
-        "amount_deviation"
-      )
-    );
-
-
-  document.getElementById(
-    "behaviorAmountRisk"
-  ).textContent =
-    formatNumber(
-      getBehaviorMetric(
-        tx,
-        "amountBehaviorRisk",
-        "amount_behavior_risk"
-      )
-    );
-
-
-  document.getElementById(
-    "behaviorFailureRisk"
-  ).textContent =
-    formatNumber(
-      getBehaviorMetric(
-        tx,
-        "failureBehaviorRisk",
-        "failure_behavior_risk"
-      )
-    );
-
-
-  document.getElementById(
-    "behaviorFrequencyRisk"
-  ).textContent =
-    formatNumber(
-      getBehaviorMetric(
-        tx,
-        "frequencyBehaviorRisk",
-        "frequency_behavior_risk"
-      )
-    );
-
-
-  document.getElementById(
-    "behaviorLocationRisk"
-  ).textContent =
-    formatNumber(
-      getBehaviorMetric(
-        tx,
-        "locationBehaviorRisk",
-        "location_behavior_risk"
-      )
-    );
-
-
-  /*
-   * Open modal without reloading dashboard.
-   */
-
-  document
-    .getElementById("behaviorModalOverlay")
-    .classList
-    .remove("hidden");
-
-
+  const transactionId = tx.transactionId ?? tx.id ?? "—";
+  document.getElementById("behaviorTransactionId").textContent = `Transaction: ${transactionId}`;
+  setBehaviorCategory(getBehaviorCategory(tx));
+  document.getElementById("behavioralRisk").textContent = formatNumber(getBehavioralRisk(tx));
+  for (const [id, formatter, ...keys] of BEHAVIOR_FIELDS) {
+    document.getElementById(id).textContent = formatter(getBehaviorMetric(tx, ...keys));
+  }
+  document.getElementById("behaviorModalOverlay").classList.remove("hidden");
   document.body.style.overflow = "hidden";
-
 }
 
-
 function closeBehaviorModal() {
-
-  selectedBehaviorTransaction = null;
-
 
   document
     .getElementById("behaviorModalOverlay")
     .classList
     .add("hidden");
 
-
   document.body.style.overflow = "";
 
 }
 
-
 function setBehaviorCategory(category) {
-
-  const element =
-    document.getElementById(
-      "behaviorCategory"
-    );
-
-
-  if (!category) {
-
-    element.textContent =
-      "Not available";
-
-    element.className =
-      "behavior-category-value";
-
-    return;
-
-  }
-
-
-  const normalized =
-    normalizeBehaviorCategory(
-      category
-    );
-
-
-  element.textContent =
-    formatBehaviorCategory(
-      category
-    );
-
-
-  element.className =
-    `behavior-category-value ${
-      normalized === "NORMAL"
-        ? "behavior-normal"
-        : normalized === "SLIGHTLY_ABNORMAL"
-          ? "behavior-slightly-abnormal"
-          : normalized === "HIGHLY_ABNORMAL"
-            ? "behavior-highly-abnormal"
-            : ""
-    }`;
-
+  const element = document.getElementById("behaviorCategory");
+  element.textContent = category ? formatBehaviorCategory(category) : "Not available";
+  element.className = "behavior-category-value";
+  if (category) element.classList.add(behaviorClass(category));
 }
-
 
 function normalizeBehaviorCategory(value) {
 
@@ -765,14 +358,12 @@ function normalizeBehaviorCategory(value) {
 
 }
 
-
 function formatBehaviorCategory(value) {
 
   const normalized =
     normalizeBehaviorCategory(
       value
     );
-
 
   switch (normalized) {
 
@@ -792,7 +383,6 @@ function formatBehaviorCategory(value) {
 
 }
 
-
 function formatNumber(value) {
 
   if (
@@ -805,10 +395,8 @@ function formatNumber(value) {
 
   }
 
-
   const number =
     Number(value);
-
 
   return Number.isFinite(number)
     ? number.toLocaleString("en-IN", {
@@ -817,7 +405,6 @@ function formatNumber(value) {
     : String(value);
 
 }
-
 
 function formatPercentage(value) {
 
@@ -831,17 +418,14 @@ function formatPercentage(value) {
 
   }
 
-
   const number =
     Number(value);
-
 
   if (!Number.isFinite(number)) {
 
     return String(value);
 
   }
-
 
   return `${number.toLocaleString(
     "en-IN",
@@ -851,7 +435,6 @@ function formatPercentage(value) {
   )}%`;
 
 }
-
 
 function formatCurrencyOrDash(value) {
 
@@ -865,11 +448,9 @@ function formatCurrencyOrDash(value) {
 
   }
 
-
   return formatCurrency(value);
 
 }
-
 
 function setLoading(loading) {
 
@@ -881,14 +462,12 @@ function setLoading(loading) {
       !loading
     );
 
-
   if (loading) {
 
     document
       .getElementById("transactionsTableWrap")
       .classList
       .add("hidden");
-
 
     document
       .getElementById("tableEmpty")
@@ -897,17 +476,14 @@ function setLoading(loading) {
 
   }
 
-
   const btn =
     document.getElementById(
       "refreshTransactions"
     );
 
-
   btn.disabled = loading;
 
 }
-
 
 function showAdminAlert(message, type) {
 
@@ -916,15 +492,12 @@ function showAdminAlert(message, type) {
       "adminAlert"
     );
 
-
   box.textContent = message;
-
 
   box.className =
     `alert alert-${type}`;
 
 }
-
 
 function hideAdminAlert() {
 
@@ -935,12 +508,10 @@ function hideAdminAlert() {
 
 }
 
-
 function formatCurrency(value) {
 
   const n =
     Number(value);
-
 
   return Number.isFinite(n)
     ? new Intl.NumberFormat(
@@ -955,7 +526,6 @@ function formatCurrency(value) {
 
 }
 
-
 function formatLocation(lat, lng) {
 
   if (
@@ -967,11 +537,9 @@ function formatLocation(lat, lng) {
 
   }
 
-
   return `${Number(lat).toFixed(4)}, ${Number(lng).toFixed(4)}`;
 
 }
-
 
 function formatDate(value) {
 
@@ -981,10 +549,8 @@ function formatDate(value) {
 
   }
 
-
   const date =
     new Date(value);
-
 
   return Number.isNaN(
     date.getTime()
@@ -999,23 +565,6 @@ function formatDate(value) {
       );
 
 }
-
-
-function escapeHtml(value) {
-
-  return String(value).replace(
-    /[&<>"']/g,
-    ch => ({
-      "&": "&amp;",
-      "<": "&lt;",
-      ">": "&gt;",
-      '"': "&quot;",
-      "'": "&#039;"
-    }[ch])
-  );
-
-}
-
 
 /*
  * IMPORTANT:
@@ -1037,13 +586,10 @@ document.addEventListener("click", event => {
       "[data-behavior-transaction-id]"
     );
 
-
   if (!button) return;
-
 
   const transactionId =
     button.dataset.behaviorTransactionId;
-
 
   const transaction =
     pageTransactions.find(
@@ -1055,7 +601,6 @@ document.addEventListener("click", event => {
         ) === String(transactionId)
     );
 
-
   if (!transaction) {
 
     showAdminAlert(
@@ -1066,7 +611,6 @@ document.addEventListener("click", event => {
     return;
 
   }
-
 
   openBehaviorModal(transaction);
 

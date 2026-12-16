@@ -1,6 +1,8 @@
 package com.sidhant.fraudmanagement.dto.response;
 
 import com.sidhant.fraudmanagement.enums.TransactionStatus;
+import com.sidhant.fraudmanagement.entity.Transaction;
+import com.sidhant.fraudmanagement.entity.FraudAssessment;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -29,7 +31,6 @@ public class AdminTransactionResponse {
     private boolean challengeExpired;
 
     public boolean isChallengeExpired() { return challengeExpired; }
-    public void setChallengeExpired(boolean challengeExpired) { this.challengeExpired = challengeExpired; }
 
     private LocalDateTime createdAt;
 
@@ -66,93 +67,41 @@ public class AdminTransactionResponse {
 
     private String behaviorCategory;
 
-    public AdminTransactionResponse(
-
-            String transactionId,
-
-            Long userId,
-
-            String userName,
-
-            String userEmail,
-
-            BigDecimal amount,
-
-            Double latitude,
-
-            Double longitude,
-
-            Integer riskScore,
-
-            String triggeredRules,
-
-            TransactionStatus status,
-
-            LocalDateTime createdAt,
-
-            Double springRiskScore,
-
-            Double pythonBehavioralRisk,
-
-            Double combinedRisk,
-
-            Double averageAmount,
-
-            Double maximumAmount,
-
-            Double minimumAmount,
-
-            Integer transactionCount,
-
-            Integer successfulTransactions,
-
-            Integer failedTransactions,
-
-            Double failedTransactionRatio,
-
-            Double amountDeviationPercentage,
-
-            Double amountBehaviorRisk,
-
-            Double failureBehaviorRisk,
-
-            Double frequencyBehaviorRisk,
-
-            Double locationBehaviorRisk,
-
-            String behaviorCategory
-
-    ) {
-
-        this.transactionId = transactionId;
-        this.userId = userId;
-        this.userName = userName;
-        this.userEmail = userEmail;
-        this.amount = amount;
-        this.latitude = latitude;
-        this.longitude = longitude;
-        this.riskScore = riskScore;
+    public AdminTransactionResponse(Transaction transaction, FraudAssessment assessment, String triggeredRules) {
+        this.transactionId = transaction.getTransactionId();
+        this.userId = transaction.getUser().getId();
+        this.userName = transaction.getUser().getName();
+        this.userEmail = transaction.getUser().getEmail();
+        this.amount = transaction.getAmount();
+        this.latitude = transaction.getLatitude();
+        this.longitude = transaction.getLongitude();
         this.triggeredRules = triggeredRules;
-        this.status = status;
-        this.createdAt = createdAt;
+        this.status = transaction.getStatus();
+        this.createdAt = transaction.getCreatedAt();
+        this.challengeExpired = transaction.isChallengeExpired();
+        if (assessment != null) {
+            copyAssessment(assessment);
+        }
+    }
 
-        this.springRiskScore = springRiskScore;
-        this.pythonBehavioralRisk = pythonBehavioralRisk;
-        this.combinedRisk = combinedRisk;
-
-        this.averageAmount = averageAmount;
-        this.maximumAmount = maximumAmount;
-        this.minimumAmount = minimumAmount;
-        this.transactionCount = transactionCount;
-        this.successfulTransactions = successfulTransactions;
-        this.failedTransactions = failedTransactions;
-        this.failedTransactionRatio = failedTransactionRatio;
-        this.amountDeviationPercentage = amountDeviationPercentage;
-        this.amountBehaviorRisk = amountBehaviorRisk;
-        this.failureBehaviorRisk = failureBehaviorRisk;
-        this.frequencyBehaviorRisk = frequencyBehaviorRisk;
-        this.locationBehaviorRisk = locationBehaviorRisk;
-        this.behaviorCategory = behaviorCategory;
+    private void copyAssessment(FraudAssessment assessment) {
+        this.riskScore = assessment.getRiskScore();
+        this.springRiskScore = assessment.getSpringRiskScore();
+        this.pythonBehavioralRisk = assessment.getPythonBehavioralRisk();
+        this.combinedRisk = assessment.getCombinedRisk();
+        this.averageAmount = assessment.getAverageAmount();
+        this.maximumAmount = assessment.getMaximumAmount();
+        this.minimumAmount = assessment.getMinimumAmount();
+        this.transactionCount = assessment.getTransactionCount();
+        this.successfulTransactions = assessment.getSuccessfulTransactions();
+        this.failedTransactions = assessment.getFailedTransactions();
+        this.failedTransactionRatio = assessment.getFailedTransactionRatio();
+        this.amountDeviationPercentage = assessment.getAmountDeviationPercentage();
+        this.amountBehaviorRisk = assessment.getAmountBehaviorRisk();
+        this.failureBehaviorRisk = assessment.getFailureBehaviorRisk();
+        this.frequencyBehaviorRisk = assessment.getFrequencyBehaviorRisk();
+        this.locationBehaviorRisk = assessment.getLocationBehaviorRisk();
+        this.behaviorCategory = assessment.getBehaviorCategory();
     }
 
     public String getTransactionId() {

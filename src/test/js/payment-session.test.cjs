@@ -4,7 +4,8 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const vm = require('node:vm');
 
-const source = readFileSync(join(__dirname, '../../main/resources/static/frontend/js/api.js'), 'utf8');
+const sourcePath = join(__dirname, '../../main/resources/static/frontend/js/api.js');
+const source = readFileSync(sourcePath, 'utf8');
 
 function client(code, status = 401) {
   const values = new Map([['frm_token', 'fixture-token'], ['frm_user', 'fixture-user']]);
@@ -20,7 +21,7 @@ function client(code, status = 401) {
     location: { pathname: '/frontend/user-dashboard.html', replace: path => redirects.push(path) },
     fetch: async () => Response.json({ code, error: 'Fixture notice' }, { status })
   };
-  vm.runInNewContext(source, context);
+  vm.runInNewContext(source, context, { filename: sourcePath });
   return { api: context.window.API, values, redirects, context };
 }
 

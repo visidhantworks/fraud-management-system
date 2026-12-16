@@ -4,7 +4,8 @@ const vm = require('node:vm');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 
-const source = readFileSync(join(__dirname, '../../main/resources/static/frontend/js/user-dashboard.js'), 'utf8');
+const sourcePath = join(__dirname, '../../main/resources/static/frontend/js/user-dashboard.js');
+const source = readFileSync(sourcePath, 'utf8');
 const PENDING = 'SECURITY_CHALLENGE_REQUIRED';
 
 function dashboard() {
@@ -31,7 +32,7 @@ function dashboard() {
       return {transactionId: id, status: 'FAILED', challengeExpired: true, message: 'Payment cancelled'};
     }},
   });
-  vm.runInContext(source, context);
+  vm.runInContext(source, context, { filename: sourcePath });
   context.setButtonLoading = (button, busy) => { button.disabled = busy; };
   context.renderPaymentResult = tx => rendered.push(tx);
   context.loadMyTransactions = async () => {};

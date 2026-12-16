@@ -738,9 +738,15 @@ PRIMARY KEY (id)
 UNIQUE (email)
 ```
 
-The system currently uses seeded users rather than a public registration workflow.
+The system uses provisioned users rather than a public registration workflow.
 
-There are two payment users and an administrator.
+Development seeding is **disabled by default**. To seed a new, empty local database, set `FRM_SEED_USERS_ENABLED=true` and provide the following environment variables (use your own development-only values, never commit them):
+
+- `FRM_SEED_USER1_PASSWORD`, `FRM_SEED_USER1_PIN`, `FRM_SEED_USER1_ANSWER`
+- `FRM_SEED_USER2_PASSWORD`, `FRM_SEED_USER2_PIN`, `FRM_SEED_USER2_ANSWER`
+- `FRM_SEED_ADMIN_PASSWORD`, `FRM_SEED_ADMIN_PIN`
+
+The seeder creates two payment users and an administrator only when the database contains no users. Existing user accounts are unchanged; leave seeding disabled outside controlled development environments.
 
 ---
 

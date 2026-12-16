@@ -738,9 +738,15 @@ PRIMARY KEY (id)
 UNIQUE (email)
 ```
 
-The system currently uses seeded users rather than a public registration workflow.
+The system uses provisioned users rather than a public registration workflow.
 
-There are two payment users and an administrator.
+Development seeding is **disabled by default**. To seed a new, empty local database, set `FRM_SEED_USERS_ENABLED=true` and provide the following environment variables (use your own development-only values, never commit them):
+
+- `FRM_SEED_USER1_PASSWORD`, `FRM_SEED_USER1_PIN`, `FRM_SEED_USER1_ANSWER`
+- `FRM_SEED_USER2_PASSWORD`, `FRM_SEED_USER2_PIN`, `FRM_SEED_USER2_ANSWER`
+- `FRM_SEED_ADMIN_PASSWORD`, `FRM_SEED_ADMIN_PIN`
+
+The seeder creates two payment users and an administrator only when the database contains no users. Existing user accounts are unchanged; leave seeding disabled outside controlled development environments.
 
 ---
 
@@ -1759,3 +1765,36 @@ The deployed application is available at:
 
 Fraud Risk Management & Payment System  
 Java • Spring Boot • PostgreSQL • Spring Security • JWT
+
+## SonarQube code-quality analysis
+
+A quality profile generates JaCoCo Java coverage, and the Maven analysis scope includes Java, static frontend resources, Python and database sources. No application source is excluded to raise a rating.
+
+Prerequisites: Java 21, Maven, an accessible SonarQube instance and a valid project analysis token; Node.js with the built-in coverage/LCOV reporter; and Python with service requirements plus `coverage` installed. Use a dedicated PostgreSQL test database with the documented migrations applied for the full Java integration suite. Never use a production database for regression tests.
+
+1. Generate Java coverage and execute the complete Java suite:
+
+   ```sh
+   ./mvnw -Pquality clean verify
+   ```
+
+2. Generate frontend LCOV and Python coverage XML:
+
+   ```sh
+   node --experimental-test-coverage --test --test-reporter=lcov \
+     --test-reporter-destination=target/lcov.info src/test/js/*.test.cjs
+   PYTHONPATH=fraud-analysis-service python3 -m coverage run \
+     --data-file=target/.coverage-python --source=fraud-analysis-service/app \
+     -m unittest discover -s fraud-analysis-service/tests
+   python3 -m coverage xml --data-file=target/.coverage-python -o target/python-coverage.xml
+   ```
+
+3. Set `SONAR_HOST_URL` to your SonarQube instance and supply `SONAR_TOKEN` privately through your shell/CI secrets. With your actual project key, run:
+
+   ```sh
+   ./mvnw -Pquality sonar:sonar -Dsonar.projectKey=fraud-management-system -Dsonar.qualitygate.wait=true
+   ```
+
+   Do not commit a token, database credentials, generated coverage files or JWT secret. Open the resulting project overview to review ratings, Quality Gate, unresolved issues and security hotspots. The example project key is configurable.
+
+The local quality improvements target maintainability, reliability and security. A rating or gate outcome is **not** guaranteed without the server's actual quality profile, coverage results and hotspot review. In particular, bearer-token storage, the explicitly stateless bearer-only CSRF configuration, dynamically selected SQL ordering fragments (constant expressions and bound caller parameters), and analysis-service transport should be assessed in their deployment context. Existing development accounts are not automatically rotated by the new opt-in seeder; review/remove them before deployment.

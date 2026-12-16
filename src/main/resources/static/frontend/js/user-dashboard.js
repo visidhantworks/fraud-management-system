@@ -71,7 +71,7 @@ function setupPayment(userId) {
     try {
       attempt = preparePaymentAttempt(userId, amount, userLatitude, userLongitude, () =>
         window.confirm("A previous payment may still have completed. Check your transaction history before starting a different payment. Continue with a new payment?"));
-    } catch (_) {
+    } catch {
       showAlert("Unable to save a safe payment retry key. Please enable browser storage.", "error");
       return;
     }
@@ -284,37 +284,44 @@ function openChallenge(tx) {
   startChallengeCountdown(tx);
 }
 
-function renderPaymentResult(tx) {
-  const status = tx.status;
-  const panel = document.getElementById("paymentResult");
-  const outcomes = {
-    SUCCESS: ["success", "✓", "Payment Successful", "Success"],
-    FAILED: ["failed", "×", "Payment Failed", "Failed"],
-    BLOCKED: ["blocked", "!", "Payment Blocked", "Blocked"],
-    [PENDING]: ["pending", "?", "Verification required", "Pending"]
-  };
-  const [style, icon, title, badge] = tx.challengeExpired
-    ? ["failed", "×", "Payment cancelled", "Cancelled"]
-    : outcomes[status] || ["pending", "?", "Check payment history", "Unknown"];
-
-  panel.className = `panel result-panel result-${style}`;
-  panel.innerHTML = `
-    <div class="result-top">
-      <div class="result-title">
-        <div class="result-icon">${icon}</div>
-        <div><span class="eyebrow">Transaction decision</span><h2>${title}</h2></div>
-      </div>
-      <span class="status-badge status-${escapeHtml(String(status).toLowerCase())}">${badge}</span>
-    </div>
-    <p class="muted">${escapeHtml(tx.message || "")}</p>
-    <div class="result-grid">
-      ${resultItem("Transaction ID", tx.transactionId)}
-      ${resultItem("Amount", formatCurrency(tx.amount))}
-      ${resultItem("Transaction Time", formatDate(tx.createdAt))}
-    </div>`;
-  if (status === PENDING && !challengeExpired(tx)) {
-    panel.querySelector(".result-top").appendChild(verificationButton(tx));
+function paymentOutcome(tx) {
+  if (tx.challengeExpired) return ["failed", "×", "Payment cancelled", "Cancelled"];
+  switch (tx.status) {
+    case "SUCCESS": return ["success", "✓", "Payment Successful", "Success"];
+    case "FAILED": return ["failed", "×", "Payment Failed", "Failed"];
+    case "BLOCKED": return ["blocked", "!", "Payment Blocked", "Blocked"];
+    case PENDING: return ["pending", "?", "Verification required", "Pending"];
+    default: return ["pending", "?", "Check payment history", "Unknown"];
   }
+}
+
+function resultHeading(icon, eyebrow, title, message) {
+  const heading = createUiElement("div", "result-title");
+  heading.appendChild(createUiElement("div", "result-icon", icon));
+  const details = createUiElement("div");
+  details.appendChild(createUiElement("span", "eyebrow", eyebrow));
+  details.appendChild(createUiElement("h2", "", title));
+  if (message !== undefined) details.appendChild(createUiElement("p", "muted", message));
+  heading.appendChild(details);
+  return heading;
+}
+
+function renderPaymentResult(tx) {
+  const panel = document.getElementById("paymentResult");
+  const [style, icon, title, badge] = paymentOutcome(tx);
+  panel.className = `panel result-panel result-${style}`;
+  const top = createUiElement("div", "result-top");
+  top.appendChild(resultHeading(icon, "Transaction decision", title));
+  top.appendChild(createStatusBadge(tx, badge));
+
+  if (tx.status === PENDING && !challengeExpired(tx)) {
+    top.appendChild(verificationButton(tx));
+  }
+  const grid = createUiElement("div", "result-grid");
+  grid.appendChild(resultItem("Transaction ID", tx.transactionId));
+  grid.appendChild(resultItem("Amount", formatCurrency(tx.amount)));
+  grid.appendChild(resultItem("Transaction Time", formatDate(tx.createdAt)));
+  panel.replaceChildren(top, createUiElement("p", "muted", tx.message || ""), grid);
 }
 
 function verificationButton(tx) {
@@ -357,7 +364,7 @@ function renderPaymentError(error) {
 
 }
   panel.className = "panel result-panel result-failed";
-  panel.innerHTML = `<div class="result-title"><div class="result-icon">×</div><div><span class="eyebrow">TRANSACTION ERROR</span><h2>${escapeHtml(title)}</h2><p class="muted">${escapeHtml(message)}</p></div></div>`;
+  panel.replaceChildren(resultHeading("×", "TRANSACTION ERROR", title, message));
   panel.classList.remove("hidden");
 }
 
@@ -384,7 +391,10 @@ async function loadMyTransactions(page = 0) {
 
   emptyState.classList.add("hidden");
   pagination.classList.add("hidden");
-  tbody.innerHTML = '<tr><td colspan="5">Loading your transactions...</td></tr>';
+  const loadingRow = createUiElement("tr");
+  const loadingCell = appendTextCell(loadingRow, "Loading your transactions...");
+  loadingCell.colSpan = 5;
+  tbody.replaceChildren(loadingRow);
   tableWrap.classList.remove("hidden");
 
   try {
@@ -408,7 +418,7 @@ async function loadMyTransactions(page = 0) {
     document.getElementById("historyNextPage").disabled = !response.nextCursor;
     document.getElementById("historyPageNumber").textContent = `Page ${historyPage + 1}`;
     pagination.classList.toggle("hidden", !historyPage && !response.hasNext);
-  } catch (error) {
+  } catch {
     if (historyRequest !== request) return;
 
     tableWrap.classList.add("hidden");
@@ -436,48 +446,30 @@ function renderTransactionHistory(transactions) {
   emptyState.classList.add("hidden");
   tableWrap.classList.remove("hidden");
 
-  tbody.innerHTML = transactions.map(tx => {
+  tbody.replaceChildren(...transactions.map(renderHistoryRow));
+}
 
-    const status = String(tx.status || "UNKNOWN").toUpperCase();
-
-    return `
-      <tr>
-
-        <td>
-          <strong>${escapeHtml(tx.transactionId || "—")}</strong>
-        </td>
-
-        <td>
-          <strong>${formatCurrency(tx.amount)}</strong>
-        </td>
-
-        <td>
-          ${escapeHtml(formatLocation(tx.latitude, tx.longitude))}
-        </td>
-
-        <td>
-          <span class="status-badge status-${status.toLowerCase()}">
-            ${tx.challengeExpired ? "Cancelled (expired)" : challengeExpired(tx) ? "Time limit reached" : status === PENDING ? "Verification required" : escapeHtml(status)}
-          </span>
-        </td>
-
-        <td>
-          ${escapeHtml(formatDate(tx.createdAt))}
-        </td>
-
-      </tr>
-    `;
-
-  }).join("");
-  transactions.forEach((tx, index) => {
-    if (tx.status === PENDING && !challengeExpired(tx)) {
-      tbody.rows[index].cells[3].appendChild(verificationButton(tx));
-    }
-  });
+function renderHistoryRow(tx) {
+  const row = createUiElement("tr");
+  appendTextCell(row, tx.transactionId || "—", "", true);
+  appendTextCell(row, formatCurrency(tx.amount), "", true);
+  appendTextCell(row, formatLocation(tx.latitude, tx.longitude));
+  const cell = createUiElement("td");
+  const expired = challengeExpired(tx);
+  cell.appendChild(createStatusBadge(tx, transactionStatusLabel(tx, expired)));
+  if (tx.status === PENDING && !expired) {
+    cell.appendChild(verificationButton(tx));
+  }
+  row.appendChild(cell);
+  appendTextCell(row, formatDate(tx.createdAt));
+  return row;
 }
 
 function resultItem(label, value) {
-  return `<div class="result-item"><span>${escapeHtml(label)}</span><strong>${escapeHtml(String(value ?? "—"))}</strong></div>`;
+  const item = createUiElement("div", "result-item");
+  item.appendChild(createUiElement("span", "", label));
+  item.appendChild(createUiElement("strong", "", value ?? "—"));
+  return item;
 }
 function formatCurrency(value) {
   const n = Number(value);
@@ -492,10 +484,6 @@ function formatDate(value) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString("en-IN", {dateStyle:"medium", timeStyle:"short"});
 }
-function formatRules(rules) {
-  if (Array.isArray(rules)) return rules.length ? rules.join(", ") : "None";
-  return rules || "None";
-}
 function setButtonLoading(button, loading, text) {
   button.disabled = loading;
   button.querySelector(".button-text").textContent = text;
@@ -507,11 +495,6 @@ function showAlert(message, type) {
   box.className = `alert alert-${type}`;
   setTimeout(() => box.classList.add("hidden"), 4500);
 }
-function escapeHtml(value) {
-  return String(value).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[ch]));
-}
-
-
 function getUserLocation() {
     const locationStatus = document.getElementById("locationStatus");
 
@@ -536,4 +519,3 @@ function getUserLocation() {
         }
     );
 }
-

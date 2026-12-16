@@ -1,6 +1,7 @@
 package com.sidhant.fraudmanagement.dto.response;
 
 import com.sidhant.fraudmanagement.enums.TransactionStatus;
+import com.sidhant.fraudmanagement.entity.Transaction;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -26,47 +27,18 @@ public class TransactionResponse {
     public Instant getChallengeExpiresAt() { return challengeExpiresAt; }
     public void setChallengeExpiresAt(Instant challengeExpiresAt) { this.challengeExpiresAt = challengeExpiresAt; }
     public boolean isChallengeExpired() { return challengeExpired; }
-    public void setChallengeExpired(boolean challengeExpired) { this.challengeExpired = challengeExpired; }
 
-    public TransactionResponse(String transactionId,
-                               Long userId,
-                               BigDecimal amount,
-                               Double latitude,
-                               Double longitude,
-                               TransactionStatus status,
-                               LocalDateTime createdAt,
-                               String securityQuestion,
-                               String message) {
-        this.transactionId = transactionId;
+    public TransactionResponse(Transaction transaction, Long userId, String securityQuestion, String message) {
+        this.transactionId = transaction.getTransactionId();
         this.userId = userId;
-        this.amount = amount;
-        this.latitude = latitude;
-        this.longitude = longitude;
-        this.status = status;
-        this.createdAt = createdAt;
+        this.amount = transaction.getAmount();
+        this.latitude = transaction.getLatitude();
+        this.longitude = transaction.getLongitude();
+        this.status = transaction.getStatus();
+        this.createdAt = transaction.getCreatedAt();
         this.securityQuestion = securityQuestion;
         this.message = message;
-    }
-    public TransactionResponse(
-        String transactionId,
-        Long userId,
-        BigDecimal amount,
-        Double latitude,
-        Double longitude,
-        TransactionStatus status,
-        LocalDateTime createdAt) {
-
-    this(
-            transactionId,
-            userId,
-            amount,
-            latitude,
-            longitude,
-            status,
-            createdAt,
-            null,
-            null
-            );
+        this.challengeExpired = transaction.isChallengeExpired();
     }
 
     public String getTransactionId() {
