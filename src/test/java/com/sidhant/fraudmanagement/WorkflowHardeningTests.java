@@ -278,6 +278,21 @@ class WorkflowHardeningTests {
     }
 
     @Test
+    void missingChallengeCreationTimestampFailsClosedInsteadOfThrowingNullPointer() {
+        var fixture = new Fixture();
+        var tx = fixture.existing(SECURITY_CHALLENGE_REQUIRED, null);
+        fixture.stubChallenge(tx);
+
+        var failure = assertThrows(TransactionFailedException.class,
+                () -> fixture.service.verifySecurityChallenge(USER_ID, fixture.challenge(tx)));
+        assertEquals("Transaction creation timestamp is missing.", failure.getMessage());
+        assertEquals(SECURITY_CHALLENGE_REQUIRED, tx.getStatus());
+        verifyNoInteractions(fixture.encoder);
+        assertThrows(TransactionFailedException.class,
+                () -> fixture.service.getPaymentStatus(USER_ID, tx.getTransactionId()));
+    }
+
+    @Test
     void statusReadEnforcesExactDeadlineAndReturnsStableCancellation() {
         var fixture = new Fixture();
         var tx = fixture.existing(SECURITY_CHALLENGE_REQUIRED, fixture.now());

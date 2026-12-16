@@ -361,8 +361,19 @@ public class TransactionService {
     }
 
     public static boolean challengeDue(Transaction tx, LocalDateTime now) {
-        return tx.getStatus() == TransactionStatus.SECURITY_CHALLENGE_REQUIRED
-                && !now.isBefore(tx.getCreatedAt().plus(CHALLENGE_LIFETIME));
+        if (tx.getStatus() != TransactionStatus.SECURITY_CHALLENGE_REQUIRED) {
+            return false;
+        }
+        return !now.isBefore(challengeDeadline(tx));
+    }
+
+    private static LocalDateTime challengeDeadline(Transaction transaction) {
+        LocalDateTime createdAt = transaction.getCreatedAt();
+        if (createdAt == null) {
+            // An incomplete payment record must never be approved.
+            throw new TransactionFailedException("Transaction creation timestamp is missing.");
+        }
+        return createdAt.plus(CHALLENGE_LIFETIME);
     }
 
     private boolean expireIfDue(Transaction tx, FraudAssessment assessment, LocalDateTime now) {
@@ -482,12 +493,16 @@ public class TransactionService {
     }
 
     private TransactionResponse response(Transaction transaction, Long userId, String question, String message) {
-        var response = new TransactionResponse(transaction, userId, question, message);
-        if (transaction.getStatus() == TransactionStatus.SECURITY_CHALLENGE_REQUIRED) {
-            var deadline = transaction.getCreatedAt().plus(CHALLENGE_LIFETIME);
-            response.setChallengeExpiresAt(deadline.atZone(clock.getZone()).toInstant());
-            response.setChallengeRemainingMillis(Math.max(0L, Duration.between(LocalDateTime.now(clock), deadline).toMillis()));
+        TransactionResponse result = new TransactionResponse(transaction, userId, question, message);
+        if (result.getStatus() != TransactionStatus.SECURITY_CHALLENGE_REQUIRED) {
+            return result;
         }
-        return response;
+
+        LocalDateTime deadline = challengeDeadline(transaction);
+        LocalDateTime now = LocalDateTime.now(clock);
+        long remainingMillis = Duration.between(now, deadline).toMillis();
+        result.setChallengeExpiresAt(deadline.atZone(clock.getZone()).toInstant());
+        result.setChallengeRemainingMillis(Math.max(0L, remainingMillis));
+        return result;
     }
 }
