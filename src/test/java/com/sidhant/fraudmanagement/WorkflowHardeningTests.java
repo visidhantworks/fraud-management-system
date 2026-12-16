@@ -315,6 +315,28 @@ class WorkflowHardeningTests {
     }
 
     @Test
+    void challengeCountdownUsesElapsedTimeAcrossDaylightSavingSpringForward() {
+        var fixture = new Fixture();
+        fixture.clock.set(Instant.parse("2026-03-29T00:59:30Z"), ZoneId.of("Europe/Berlin"));
+        var tx = fixture.existing(SECURITY_CHALLENGE_REQUIRED, fixture.now());
+        fixture.stubChallenge(tx);
+
+        var initial = fixture.service.getPaymentStatus(USER_ID, tx.getTransactionId());
+        assertEquals(Instant.parse("2026-03-29T01:01:30Z"), initial.getChallengeExpiresAt());
+        assertEquals(120_000L, initial.getChallengeRemainingMillis());
+
+        fixture.clock.advance(Duration.ofMinutes(1));
+        var afterClockChange = fixture.service.getPaymentStatus(USER_ID, tx.getTransactionId());
+        assertEquals(SECURITY_CHALLENGE_REQUIRED, afterClockChange.getStatus());
+        assertEquals(60_000L, afterClockChange.getChallengeRemainingMillis());
+
+        fixture.clock.advance(Duration.ofMinutes(1));
+        var expired = fixture.service.getPaymentStatus(USER_ID, tx.getTransactionId());
+        assertEquals(FAILED, expired.getStatus());
+        assertTrue(expired.isChallengeExpired());
+    }
+
+    @Test
     void statusReadNeverChangesAlreadyApprovedPayment() {
         var fixture = new Fixture();
         var tx = fixture.existing(SUCCESS, fixture.now().minusMinutes(10));
@@ -394,10 +416,15 @@ class WorkflowHardeningTests {
 
     private static final class MutableClock extends Clock {
         private Instant now = Instant.parse("2026-12-16T12:00:00Z");
-        @Override public ZoneId getZone() { return ZoneOffset.UTC; }
+        private ZoneId zone = ZoneOffset.UTC;
+        @Override public ZoneId getZone() { return zone; }
         @Override public Clock withZone(ZoneId zone) { return Clock.fixed(now, zone); }
         @Override public Instant instant() { return now; }
         void advance(Duration duration) { now = now.plus(duration); }
+        void set(Instant instant, ZoneId timeZone) {
+            now = instant;
+            zone = timeZone;
+        }
     }
 
     private static class Fixture {

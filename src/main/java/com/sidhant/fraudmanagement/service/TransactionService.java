@@ -40,6 +40,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
+import java.time.Instant;
 import java.time.Duration;
 import java.time.Clock;
 import java.util.List;
@@ -166,7 +167,7 @@ public class TransactionService {
             throw new IdempotencyConflictException();
         }
         var assessment = findAssessment(existing);
-        expireIfDue(existing, assessment, LocalDateTime.now(clock));
+        expireIfDue(existing, assessment, clock.instant());
         // The PIN is never stored as part of a replay fingerprint. A corrected PIN is
         // a new attempt and must use a new key; replay only reports the existing decision.
         TransactionStatus status = existing.getStatus();
@@ -340,14 +341,14 @@ public class TransactionService {
         }
 
         FraudAssessment assessment = findAssessment(transaction);
-        if (expireIfDue(transaction, assessment, LocalDateTime.now(clock))) {
+        if (expireIfDue(transaction, assessment, clock.instant())) {
             return response(transaction, userId, null, CANCELLED_MESSAGE);
         }
         boolean answerCorrect = user.getSecurityAnswerHash() != null
                 && passwordEncoder.matches(request.getAnswer(), user.getSecurityAnswerHash());
         // The answer may have been submitted just before the deadline but BCrypt
         // verification can finish after it. Never approve at or past two minutes.
-        if (expireIfDue(transaction, assessment, LocalDateTime.now(clock))) {
+        if (expireIfDue(transaction, assessment, clock.instant())) {
             return response(transaction, userId, null, CANCELLED_MESSAGE);
         }
         TransactionStatus status = answerCorrect ? TransactionStatus.SUCCESS : TransactionStatus.FAILED;
@@ -360,23 +361,25 @@ public class TransactionService {
                 : "Security verification failed. Payment rejected.");
     }
 
-    public static boolean challengeDue(Transaction tx, LocalDateTime now) {
+    private boolean challengeDue(Transaction tx, Instant now) {
         if (tx.getStatus() != TransactionStatus.SECURITY_CHALLENGE_REQUIRED) {
             return false;
         }
         return !now.isBefore(challengeDeadline(tx));
     }
 
-    private static LocalDateTime challengeDeadline(Transaction transaction) {
+    private Instant challengeDeadline(Transaction transaction) {
         LocalDateTime createdAt = transaction.getCreatedAt();
         if (createdAt == null) {
             // An incomplete payment record must never be approved.
             throw new TransactionFailedException("Transaction creation timestamp is missing.");
         }
-        return createdAt.plus(CHALLENGE_LIFETIME);
+        // Resolve the stored local timestamp once, then add elapsed time on the
+        // absolute timeline. In a DST overlap the earlier offset fails closed.
+        return createdAt.atZone(clock.getZone()).toInstant().plus(CHALLENGE_LIFETIME);
     }
 
-    private boolean expireIfDue(Transaction tx, FraudAssessment assessment, LocalDateTime now) {
+    private boolean expireIfDue(Transaction tx, FraudAssessment assessment, Instant now) {
         if (!challengeDue(tx, now)) return false;
         tx.setStatus(TransactionStatus.FAILED);
         tx.setChallengeExpired(true);
@@ -392,7 +395,8 @@ public class TransactionService {
     public void expireAbandonedChallenges() {
         var candidates = transactionRepository.findExpiryCandidates(
                 TransactionStatus.SECURITY_CHALLENGE_REQUIRED,
-                LocalDateTime.now(clock).minus(CHALLENGE_LIFETIME), PageRequest.of(0, EXPIRY_BATCH_SIZE));
+                LocalDateTime.ofInstant(clock.instant().minus(CHALLENGE_LIFETIME), clock.getZone()),
+                PageRequest.of(0, EXPIRY_BATCH_SIZE));
         for (var candidate : candidates) {
             try {
                 paymentWrites.executeWithoutResult(context -> {
@@ -411,7 +415,7 @@ public class TransactionService {
         }
         transactionRepository.findByTransactionIdAndUserId(transactionId, userId)
                 .filter(tx -> tx.getStatus() == TransactionStatus.SECURITY_CHALLENGE_REQUIRED)
-                .ifPresent(tx -> expireIfDue(tx, findAssessment(tx), LocalDateTime.now(clock)));
+                .ifPresent(tx -> expireIfDue(tx, findAssessment(tx), clock.instant()));
     }
 
     @Transactional
@@ -419,7 +423,7 @@ public class TransactionService {
         User user = findLockedUser(userId);
         Transaction tx = transactionRepository.findByTransactionIdAndUserId(transactionId, userId)
                 .orElseThrow(() -> new TransactionFailedException(TRANSACTION_NOT_FOUND));
-        LocalDateTime now = LocalDateTime.now(clock);
+        Instant now = clock.instant();
         if (challengeDue(tx, now)) {
             var assessment = findAssessment(tx);
             expireIfDue(tx, assessment, now);
@@ -493,16 +497,11 @@ public class TransactionService {
     }
 
     private TransactionResponse response(Transaction transaction, Long userId, String question, String message) {
-        TransactionResponse result = new TransactionResponse(transaction, userId, question, message);
-        if (result.getStatus() != TransactionStatus.SECURITY_CHALLENGE_REQUIRED) {
-            return result;
+        if (transaction.getStatus() != TransactionStatus.SECURITY_CHALLENGE_REQUIRED) {
+            return new TransactionResponse(transaction, userId, question, message);
         }
-
-        LocalDateTime deadline = challengeDeadline(transaction);
-        LocalDateTime now = LocalDateTime.now(clock);
-        long remainingMillis = Duration.between(now, deadline).toMillis();
-        result.setChallengeExpiresAt(deadline.atZone(clock.getZone()).toInstant());
-        result.setChallengeRemainingMillis(Math.max(0L, remainingMillis));
-        return result;
+        Instant deadline = challengeDeadline(transaction);
+        long remainingMillis = Math.max(0L, Duration.between(clock.instant(), deadline).toMillis());
+        return new TransactionResponse(transaction, userId, question, message, deadline, remainingMillis);
     }
 }

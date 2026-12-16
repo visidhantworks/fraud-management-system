@@ -4,11 +4,11 @@ import com.sidhant.fraudmanagement.enums.UserRole;
 
 public class LoginResponse {
 
-    private Long userId;
-    private String name;
-    private String email;
-    private UserRole role;
-    private String token;
+    private final Long userId;
+    private final String name;
+    private final String email;
+    private final UserRole role;
+    private final String token;
 
     public LoginResponse(
             Long userId,

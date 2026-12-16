@@ -9,26 +9,29 @@ import java.time.Instant;
 
 public class TransactionResponse {
 
-    private String transactionId;
-    private Long userId;
-    private BigDecimal amount;
-    private Double latitude;
-    private Double longitude;
-    private TransactionStatus status;
-    private LocalDateTime createdAt;
-    private String securityQuestion;
-    private String message;
-    private Instant challengeExpiresAt;
-    private Long challengeRemainingMillis;
-    private boolean challengeExpired;
+    private final String transactionId;
+    private final Long userId;
+    private final BigDecimal amount;
+    private final Double latitude;
+    private final Double longitude;
+    private final TransactionStatus status;
+    private final LocalDateTime createdAt;
+    private final String securityQuestion;
+    private final String message;
+    private final Instant challengeExpiresAt;
+    private final Long challengeRemainingMillis;
+    private final boolean challengeExpired;
 
     public Long getChallengeRemainingMillis() { return challengeRemainingMillis; }
-    public void setChallengeRemainingMillis(Long challengeRemainingMillis) { this.challengeRemainingMillis = challengeRemainingMillis; }
     public Instant getChallengeExpiresAt() { return challengeExpiresAt; }
-    public void setChallengeExpiresAt(Instant challengeExpiresAt) { this.challengeExpiresAt = challengeExpiresAt; }
     public boolean isChallengeExpired() { return challengeExpired; }
 
     public TransactionResponse(Transaction transaction, Long userId, String securityQuestion, String message) {
+        this(transaction, userId, securityQuestion, message, null, null);
+    }
+
+    public TransactionResponse(Transaction transaction, Long userId, String securityQuestion, String message,
+                               Instant challengeExpiresAt, Long challengeRemainingMillis) {
         this.transactionId = transaction.getTransactionId();
         this.userId = userId;
         this.amount = transaction.getAmount();
@@ -39,6 +42,8 @@ public class TransactionResponse {
         this.securityQuestion = securityQuestion;
         this.message = message;
         this.challengeExpired = transaction.isChallengeExpired();
+        this.challengeExpiresAt = challengeExpiresAt;
+        this.challengeRemainingMillis = challengeRemainingMillis;
     }
 
     public String getTransactionId() {

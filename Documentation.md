@@ -376,6 +376,13 @@ are persisted as FAILED with a separate challenge expiry flag and displayed
 as Cancelled (expired). A live countdown uses the server's time remaining,
 while scheduled cleanup and the payment status endpoint enforce cancellation.
 Even a correct answer finishing at or after the deadline cannot approve it.
+The deadline and remaining duration are calculated on the absolute instant
+timeline, rather than subtracting local clock readings. Existing transaction
+creation timestamps are stored without a time-zone offset: deploy with a stable
+fixed-offset database/application time zone (UTC is recommended for new
+deployments), and do not change the time zone for existing timestamps without
+a migration. During ambiguous daylight-saving overlaps, the earlier offset is
+used conservatively so a payment cannot receive an extended challenge window.
 
 The schema changes are in `database/workflow-hardening.sql`; see
 `database/README.md` for migration order and retry behavior.
